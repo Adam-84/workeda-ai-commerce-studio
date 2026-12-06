@@ -86,4 +86,16 @@ Total : 7 exécutions (Sonnet 3, Haiku 4), **0,2332 $** équivalent API (Sonnet 
 
 **Toujours non mesuré** : la consommation de l'abonnement Claude (fenêtre de 5 heures, limite hebdomadaire) n'a pas été relevée dans le tableau de bord ; aucune alerte de refus, de limite atteinte ou de dépense supplémentaire n'est apparue, mais ce n'est pas une mesure. Annulation d'une exécution en cours, comportement à la limite de quota, reprise après échec réel : couverts par les tests simulés, pas par cet essai.
 
-**Décisions qui vous reviennent** : (a) transmettre ou non le champ « Contexte » d'une mission aux agents, ou l'indiquer clairement dans l'interface ; (b) rendre plus tolérante l'analyse des réponses JSON (cas de Noah) ; (c) renommer le niveau « vérifié » de type « run » pour qu'il ne se lise pas comme « exact ». Aucun code n'a été modifié.
+## 8. Corrections apportées après l'essai (autorisées : « Les corriger »)
+
+Tests écrits d'abord (, 5 tests, 3 en échec avant correction), puis suite complète : **659 / 659**.
+
+| Constat | Correction | Fichiers |
+|---|---|---|
+| Le champ « Contexte » d'une mission n'atteignait pas les agents | Transmis, **borné à 2 000 caractères et cadré comme donnée non fiable**, **seulement pour une demande du propriétaire** ; une sous-mission déléguée par un agent ne le reçoit toujours pas (choix de prudence : elle ne voit que la consigne de son collègue). Le formulaire de mission l'explique désormais |  (),  |
+| JSON de Noah invalide (N) stocké en texte brut | Réparation limitée aux chaînes JSON : barre oblique inverse suivie d'un caractère non valide conservée, saut de ligne ou tabulation bruts échappés. Un texte toujours invalide reste du texte libre. Vérifié sur la vraie réponse de Noah de l'essai : analysée comme réponse structurée |  () |
+| « Vérifié » lu comme « exact » | Le niveau « run » s'affiche **« Exécution terminée »** (plus « Vérifié ») avec la mention que l'exactitude n'est pas garantie ; les listes de tâches disent « résultat enregistré » ; l'aide des Comms explique la nuance. Le modèle de données () est inchangé : aucune migration | ,  |
+
+Limites : le contexte transmis change le texte envoyé à Claude pour les prochaines demandes du propriétaire ; il n'a pas été rejoué avec un vrai appel Claude (aucune nouvelle exécution réelle n'a été lancée). La réparation JSON ne couvre que ces deux cas.
+
+**Décisions restantes** : aucune pour ces trois points (traités au §8).

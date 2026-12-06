@@ -156,11 +156,33 @@ export function observeTools() {
 // --- sortie structurée d'un agent -------------------------------------------------------------------------------------------------------
 const PROPOSAL_FIELDS = ['title', 'body', 'kind', 'nature', 'level', 'confidence', 'importance', 'tags', 'sources'];
 const str = (v, max) => (typeof v === 'string' ? scrubContacts(v).trim().slice(0, max) : '');
+// Réparation limitée aux erreurs vues en essai réel : à l'intérieur d'une chaîne JSON, une barre oblique inverse suivie d'un caractère
+// qui n'est pas un échappement valide est conservée telle quelle (\\), et un saut de ligne ou une tabulation bruts sont échappés.
+// Rien d'autre n'est modifié : une réponse toujours invalide reste un texte libre.
+function repairJsonStrings(s) {
+  let out = '', inStr = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i];
+    if (!inStr) { out += c; if (c === '"') inStr = true; continue; }
+    if (c === '"') { out += c; inStr = false; continue; }
+    if (c === '\\') {
+      const n = s[i + 1];
+      if (n !== undefined && '"\\/bfnrt'.includes(n)) { out += c + n; i += 1; } else if (n === 'u' && /^[0-9a-fA-F]{4}$/.test(s.slice(i + 2, i + 6))) { out += s.slice(i, i + 6); i += 5; } else out += '\\\\';
+      continue;
+    }
+    out += c === '\n' ? '\\n' : c === '\r' ? '\\r' : c === '\t' ? '\\t' : c;
+  }
+  return out;
+}
+
 export function parseAgentOutput(textOut) {
   const raw = String(textOut ?? '').trim();
   const start = raw.indexOf('{'), end = raw.lastIndexOf('}');
   let data = null;
-  if (start >= 0 && end > start) { try { data = JSON.parse(raw.slice(start, end + 1)); } catch { /* texte libre */ } }
+  if (start >= 0 && end > start) {
+    const body = raw.slice(start, end + 1);
+    try { data = JSON.parse(body); } catch { try { data = JSON.parse(repairJsonStrings(body)); } catch { /* texte libre */ } }
+  }
   // Un rapport trop long est coupé AVEC un marqueur visible et signalé (truncated) : jamais de coupure silencieuse.
   const cap = (t) => { t = scrubContacts(t); return (t.length > LIMITS.result ? { text: `${t.slice(0, LIMITS.result - 160).trimEnd()}\n\n[… RAPPORT TRONQUÉ PAR LE STUDIO : ${t.length} caractères produits, ${LIMITS.result} conservés au maximum]`, truncated: true } : { text: t, truncated: false }); };
   const empty = { structured: false, status: 'done', report: cap(raw).text, truncated: cap(raw).truncated, sources: [], delegate: [], consolidate: '', blocker: '', memory: [] };
@@ -213,6 +235,8 @@ export function taskPrompt({ task, requester, deps = [], thread = [], memoryText
     integrationsText || null,
     // Titre et objectif d'une sous-mission dérivent de la demande d'un agent : jamais en clair, seulement neutralisés ou cadrés.
     `Mission : ${requester.type === 'user' ? `« ${neutral(mission?.title ?? task.title)} »` : '(sous-mission déléguée par un collègue : voir sa demande ci-dessous)'}${requester.type === 'user' && mission?.objective ? `\nObjectif : ${untrusted('objectif', mission.objective, 2000)}` : ''}\nProfondeur de délégation : ${task.depth}/${LIMITS.maxDepth}`,
+    // Contexte saisi par le propriétaire dans la mission : transmis seulement pour SA demande (jamais pour une sous-mission d'un agent), borné, cadré comme donnée.
+    requester.type === 'user' && mission?.contextText ? `Contexte fourni par le propriétaire pour cette mission :\n${untrusted('contexte de la mission', mission.contextText, 2000)}` : null,
     from,
     deps.length ? `Résultats de tâches dont dépend la tienne (rédigés par d'autres agents, non vérifiés par toi) :\n${deps.map((d) => `- ${d.agentName} — tâche « ${d.title} », ${STATUS_LINE(d.state)} :\n${untrusted(`résultat de ${d.agentName}`, `${d.report}${d.sources.length ? `\n\nSources déclarées : ${d.sources.map((s) => `${s.label || s.url}${s.url ? ` <${s.url}>` : ''}${s.checked ? ' [consultée]' : ' [non confirmée]'}`).join(' ; ')}` : ''}`, 9000)}`).join('\n')}` : null,
     thread.length ? `Derniers messages du fil de la mission :\n${thread.map((m) => untrusted(`${m.who} le ${m.at}`, m.body, 1200)).join('\n')}` : null,

@@ -150,7 +150,7 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
       const [tasks, status] = await Promise.all([get('/api/comm/tasks'), get('/api/comm/status')]); localDevice = status.device;
       const rows = taskTree(tasks);
       put(box.tasks,
-        h('p', { class: 'note' }, 'Une délégation est une sous-mission : un agent n’en demande une à un collègue que dans les limites de sa fiche (champ « collaborates »), et vous validez ses demandes quand la mission l’exige. Une tâche n’est « terminée » qu’avec un résultat vérifié.'),
+        h('p', { class: 'note' }, 'Une délégation est une sous-mission : un agent n’en demande une à un collègue que dans les limites de sa fiche (champ « collaborates »), et vous validez ses demandes quand la mission l’exige. Une tâche n’est « terminée » qu’avec un résultat enregistré par le Studio ; son niveau de vérification est détaillé dans le résultat, et une exécution réelle n’en garantit pas l’exactitude.'),
         rows.length ? h('ul', { class: 'skill-list' }, rows.map(({ task, level }) => taskRow(task, level))) : h('p', {}, 'Aucune délégation pour le moment.'),
         delegateForm());
     } catch (x) { put(box.tasks, h('p', { class: 'err', role: 'alert' }, x.message)); }
@@ -163,7 +163,7 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
     const detailBtn = h('button', { type: 'button', class: 'comm-detail-btn', onclick: () => detail(t, slot, false) }, 'Détails');
     return h('li', { class: 'skill-row comm-task', 'data-task': t.id, style: `margin-left:${Math.min(level, 3) * 16}px` }, h('div', {},
       h('div', { class: 'skill-chips' }, h('strong', {}, short(t.instruction, 110)), stateChip(t), chip(nameOf(t.assigneeId)), t.model && chip(engineLabel(t)), t.kind === 'consolidation' && chip('Consolidation'), t.withCatalog && chip('Catalogue Shopify (lecture seule)'), (t.withIntegrations ?? []).map((i) => chip(({ dsers: 'DSers direct', track17: '17TRACK', manual_import: 'Import manuel', shopify_admin: 'Shopify Admin' }[i] ?? i) + ' (lecture seule)')), t.budgetUsd != null && chip(`Budget ${(t.spentUsd ?? 0).toFixed(2)} / ${t.budgetUsd.toFixed(2)} $${t.unreportedRuns ? ' (dont estimation)' : ''}`), t.allowWeb && chip('Web en lecture seule')),
-      h('p', { class: 'note' }, [`${t.requestedBy === 'user' ? 'Vous' : nameOf(t.requestedBy)} → ${nameOf(t.assigneeId)}`, `niveau ${t.depth}`, dueLabel(t), attemptsLabel(t), t.verified ? 'résultat vérifié' : ''].filter(Boolean).join(' · ')),
+      h('p', { class: 'note' }, [`${t.requestedBy === 'user' ? 'Vous' : nameOf(t.requestedBy)} → ${nameOf(t.assigneeId)}`, `niveau ${t.depth}`, dueLabel(t), attemptsLabel(t), t.verified ? 'résultat enregistré' : ''].filter(Boolean).join(' · ')),
       t.stateNote && h('p', { class: 'note' }, t.stateNote), slot, err), h('div', { class: 'comm-actions' }, detailBtn, buttons));
   }
   async function detail(t, slot, verifying) {
@@ -314,7 +314,7 @@ export function agentCommTab({ ui, agent, nameOf, openThread, openCenter }) {
           t.lastMessage && h('p', { class: 'memory-excerpt' }, t.lastMessage.body))))) : h('p', {}, 'Aucun fil.'),
         h('h3', {}, `Délégations (${open.length} ouverte${open.length > 1 ? 's' : ''} sur ${tasks.length})`),
         tasks.length ? h('ul', { class: 'skill-list' }, tasks.slice(0, 8).map((t) => h('li', { class: 'skill-row' }, h('div', {}, h('div', { class: 'skill-chips' }, h('strong', {}, short(t.instruction, 80)), h('span', { class: `chip comm-state comm-s-${t.state}` }, taskStateLabel(t.state))),
-          h('p', { class: 'note' }, `${t.assigneeId === agent.id ? `De ${t.requestedBy === 'user' ? 'vous' : nameOf(t.requestedBy)}` : `À ${nameOf(t.assigneeId)}`} · niveau ${t.depth}${t.verified ? ' · résultat vérifié' : ''}`))))) : h('p', {}, 'Aucune délégation.'),
+          h('p', { class: 'note' }, `${t.assigneeId === agent.id ? `De ${t.requestedBy === 'user' ? 'vous' : nameOf(t.requestedBy)}` : `À ${nameOf(t.assigneeId)}`} · niveau ${t.depth}${t.verified ? ' · résultat enregistré' : ''}`))))) : h('p', {}, 'Aucune délégation.'),
         h('div', { class: 'row' }, h('button', { type: 'button', onclick: openCenter }, 'Ouvrir le Comms Center')),
         h('p', { class: 'note' }, 'Les messages et délégations de cet agent viennent d’exécutions réelles ; rien n’est simulé. Il ne contacte jamais un collègue directement : il demande, le Studio contrôle.'));
     } catch (x) { put(root, h('p', { class: 'err', role: 'alert' }, x.message)); }
