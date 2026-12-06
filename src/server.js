@@ -10,7 +10,8 @@ const dbFile = process.env.WORKEDA_DB || 'data/workeda.db';
 await mkdir(dirname(dbFile), { recursive: true });
 const root = fileURLToPath(new URL('..', import.meta.url));
 // Mémoire des agents : la base est locale, le journal memory/journal/<appareil>.jsonl voyage avec git (synchro entre PC).
-const studio = createStudio(dbFile, { memoryJournalDir: process.env.WORKEDA_MEMORY_JOURNAL || join(root, 'memory', 'journal'), commJournalDir: process.env.WORKEDA_COMM_JOURNAL || join(root, 'comm', 'journal') });
+const scenario = process.env.WORKEDA_SCENARIO === 'fictive' ? 'fictive' : undefined; // essai avec données inventées : base vide hors dépôt, aucun accès extérieur
+const studio = createStudio(dbFile, { scenario, memoryJournalDir: process.env.WORKEDA_MEMORY_JOURNAL || join(root, 'memory', 'journal'), commJournalDir: process.env.WORKEDA_COMM_JOURNAL || join(root, 'comm', 'journal') });
 const memorySync = studio.memory.importJournal();
 if (memorySync.applied) console.log(`Mémoire : ${memorySync.applied} changement(s) reçu(s) d'un autre ordinateur.`);
 for (const w of memorySync.warnings) console.warn(`Mémoire : ${w}`);

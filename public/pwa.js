@@ -27,5 +27,13 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').then((registration) => {
     if (registration.waiting && navigator.serviceWorker.controller) offer(registration.waiting);
     registration.addEventListener('updatefound', () => { const next = registration.installing; next?.addEventListener('statechange', () => { if (next.state === 'installed' && navigator.serviceWorker.controller) offer(next); }); });
-  }).catch(() => { /* navigation privée ou HTTP distant : l'application reste utilisable sans installation */ });
+  }).catch((error) => installProblem(error));
+} else installProblem(null);
+
+// L'application reste utilisable sans installation, mais l'échec est dit (une fois par session, refermable), jamais avalé en silence.
+function installProblem(error) {
+  try { if (sessionStorage.getItem('archipel-install-seen')) return; } catch { /* stockage de session indisponible : on affiche */ }
+  const detail = error ? String(error.message ?? error) : '', cut = detail.lastIndexOf('): '); // le navigateur y répète adresse et portée : seule la cause est gardée
+  const why = error ? (cut >= 0 ? detail.slice(cut + 3) : detail).slice(0, 140) : 'ce navigateur ou cette connexion ne le permet pas';
+  banner('net-install', `Installation et mode hors connexion indisponibles ici (${why}). Archipel reste utilisable en ligne.`, { label: 'Compris', run: () => { banner('net-install', ''); try { sessionStorage.setItem('archipel-install-seen', '1'); } catch { /* sans effet */ } } });
 }

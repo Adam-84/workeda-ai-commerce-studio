@@ -186,6 +186,8 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
       'GET /api/comm/notifications': () => comm.notifications(),
       'GET /api/comm/activity': () => ({ ...orch.activity(), notifications: comm.notifications().length }),
       'GET /api/comm/usage': () => comm.usage(),
+      'GET /api/comm/limits': () => comm.limits(),
+      'POST /api/comm/limits': (d) => comm.setLimits(d ?? {}),
       'GET /api/comm/runs': (_, q) => comm.recentRuns(q.get('limit') ?? 50),
       // Échanges entre agents au format des anciens messages : les faisceaux de la carte les reconnaissent tels quels.
       'GET /api/comm/exchanges': (_, q) => comm.exchanges(q.get('limit') ?? 200),
@@ -203,10 +205,10 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
       ['POST', /^\/api\/comm\/threads\/([^/]+)\/messages$/, (m, d) => comm.postMessage(id(m), { kind: ['message', 'decision'].includes(d?.kind) ? d.kind : 'message', body: d?.body, refs: d?.refs }, { type: 'user' })],
       ['POST', /^\/api\/comm\/threads\/([^/]+)\/reply$/, (m, d) => orch.replyInThread(id(m), d?.agentId)],
       ['GET', /^\/api\/comm\/tasks\/([^/]+)$/, (m) => { const task = comm.task(id(m)); return { task, results: comm.results(task.id), dependsOn: task.dependsOn.map((t) => comm.task(t)), children: comm.listTasks({ rootTaskId: task.rootTaskId }).filter((t) => t.parentTaskId === task.id) }; }],
-      ['POST', /^\/api\/comm\/tasks\/([^/]+)\/(approve|cancel|retry|verify|adopt|budget|engine)$/, (m, d) => {
+      ['POST', /^\/api\/comm\/tasks\/([^/]+)\/(approve|cancel|retry|verify|adopt|budget|run-cap|engine)$/, (m, d) => {
         const action = m[2], tid = id(m);
         if (action === 'engine' && !(d && 'engine' in d)) fail(400, 'Moteur requis (null pour revenir au choix par défaut).');
-        const out = action === 'approve' ? comm.approveTask(tid) : action === 'cancel' ? comm.cancelTask(tid, typeof d?.reason === 'string' && d.reason.trim() ? d.reason.trim().slice(0, 200) : undefined) : action === 'retry' ? comm.retryTask(tid) : action === 'adopt' ? comm.adoptTask(tid) : action === 'budget' ? comm.setBudget(tid, d?.usd) : action === 'engine' ? comm.setTaskEngine(tid, d.engine) : comm.verifyTask(tid, typeof d?.note === 'string' ? d.note.slice(0, 300) : '');
+        const out = action === 'approve' ? comm.approveTask(tid) : action === 'cancel' ? comm.cancelTask(tid, typeof d?.reason === 'string' && d.reason.trim() ? d.reason.trim().slice(0, 200) : undefined) : action === 'retry' ? comm.retryTask(tid) : action === 'adopt' ? comm.adoptTask(tid) : action === 'budget' ? comm.setBudget(tid, d?.usd) : action === 'run-cap' ? comm.setRootRunCap(tid, d?.runs) : action === 'engine' ? comm.setTaskEngine(tid, d.engine) : comm.verifyTask(tid, typeof d?.note === 'string' ? d.note.slice(0, 300) : '');
         orch.pump();
         return out;
       }]
@@ -420,13 +422,16 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
       if (skills && req.method !== 'GET' && SKILL_PATH.test(url.pathname)) assertLocalWrite(req);
       if (routes[key]) return send(res, 200, await routes[key](hasBody ? await body(req) : undefined, url.searchParams));
       for (const [method, re, fn] of paramRoutes) { const m = req.method === method && url.pathname.match(re); if (m) return send(res, 200, await fn(m, hasBody ? await body(req) : undefined, url.searchParams)); }
-      if (req.method !== 'GET') { req.resume(); return send(res, 404, { error: 'Introuvable' }); } // le corps d'une route inconnue est vidé : la connexion reste saine
+      // HEAD n'est admis que pour les fichiers publics (sondes de disponibilité) : jamais pour l'API.
+      const head = req.method === 'HEAD' && !url.pathname.startsWith('/api/');
+      if (req.method !== 'GET' && !head) { req.resume(); return send(res, 404, { error: 'Introuvable' }); } // le corps d'une route inconnue est vidé : la connexion reste saine
       const file = resolve(join(root, key === 'GET /' ? 'index.html' : decodeURIComponent(url.pathname)));
-      if (req.method !== 'GET' || !file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) return send(res, 404, { error: 'Introuvable' });
+      if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) return send(res, 404, { error: 'Introuvable' });
       const real = realpathSync(file); // un lien symbolique ou une jonction ne doit pas sortir de public/
       if (!real.startsWith(realRoot + sep)) return send(res, 404, { error: 'Introuvable' });
-      res.writeHead(200, { 'content-type': TYPES[extname(real).toLowerCase()] || 'application/octet-stream' });
-      res.end(await readFile(real));
+      // Le script du Service Worker est toujours revalidé : une nouvelle version n'attend jamais le cache HTTP.
+      res.writeHead(200, { 'content-type': TYPES[extname(real).toLowerCase()] || 'application/octet-stream', ...(url.pathname === '/sw.js' ? { 'cache-control': 'no-cache' } : {}) });
+      res.end(head ? undefined : await readFile(real));
     } catch (error) { req.resume(); send(res, error.status ?? 400, { error: error.message }); } // corps non lu (refus avant lecture) : vidé
   });
   server.orchestrator = orch; // server.js le démarre (reprise après arrêt, passage régulier) ; les tests le pilotent à la main

@@ -24,7 +24,10 @@ export const LIMITS = {
   maxAutoMessages: 30,    // messages d'agents d'affilée dans un fil, sans message du propriétaire
   maxActive: 2,           // exécutions simultanées (agents réellement actifs)
   maxAttempts: 2,         // essais par tâche (un essai + une reprise)
-  maxRunsPerDay: 60,      // quota local d'exécutions par jour (journalisé)
+  maxRunsPerDay: 60,      // quota local d'exécutions par jour (journalisé) : valeur par défaut, réglable par le propriétaire
+  maxRunsPerDayCeiling: 200, // plafond absolu du quota journalier réglable
+  maxRunsPerRoot: 16,     // exécutions (tâches, consolidations, nouveaux essais, réponses du fil) pour une même mission : défaut réglable
+  maxRunsPerRootCeiling: 40,
   defaultBudgetUsd: 3, maxBudgetUsd: 100, // plafond de coût rapporté par demande racine (les sous-tâches comptent dans celui de leur racine)
   taskTtlMs: 24 * 3_600_000,      // délai par défaut avant expiration
   backoffMs: 60_000,              // attente avant une reprise

@@ -178,6 +178,7 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
         h('h4', {}, 'Demande'), h('p', { class: 'memory-body' }, d.task.instruction),
         engineForm(d.task),
         d.task.budgetUsd != null && budgetForm(d.task),
+        d.task.runCap != null && runCapForm(d.task),
         d.dependsOn.length > 0 && [h('h4', {}, 'Attend'), h('ul', {}, d.dependsOn.map((x) => h('li', {}, `${nameOf(x.assigneeId)} — ${short(x.instruction, 80)} (${taskStateLabel(x.state)})`)))],
         h('h4', {}, 'Résultat'),
         r ? [h('p', { class: r.verified ? 'note' : 'err' }, verificationLine(r)), h('pre', { class: 'skill-content', tabindex: '0', 'aria-label': 'Résultat rendu par l’agent' }, r.body),
@@ -201,6 +202,21 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
     return h('form', { class: 'memory-form', onsubmit: async (e) => { e.preventDefault(); err.textContent = ''; try { await send('POST', `/api/comm/tasks/${enc(t.id)}/budget`, { usd: Number(input.value) }); announce('Budget mis à jour'); ui.pollComm?.(); await loadTasks(); } catch (x) { fail(err, x); } } },
       h('p', { class: 'note' }, `Dépensé : ${(t.spentUsd ?? 0).toFixed(2)} $ sur ${t.budgetUsd.toFixed(2)} $ (coût rapporté par Claude Code${t.unreportedRuns ? `, dont ${t.unreportedRuns} exécution(s) sans coût rapporté comptée(s) à 0,25 $ chacune : estimation, pas un coût constaté` : ''}).`),
       h('label', {}, 'Budget de la mission ($)', input), h('button', { type: 'submit' }, 'Modifier le budget'), err);
+  }
+  // Plafond d'exécutions de la mission : nombre de lancements réels (tâches, consolidation, nouveaux essais, réponses), distinct du budget en dollars.
+  function runCapForm(t) {
+    const err = errBox(), input = h('input', { type: 'number', min: '1', max: '40', step: '1', value: String(t.runCap), 'aria-label': 'Nouveau plafond d’exécutions' });
+    return h('form', { class: 'memory-form', onsubmit: async (e) => { e.preventDefault(); err.textContent = ''; try { await send('POST', `/api/comm/tasks/${enc(t.id)}/run-cap`, { runs: Number(input.value) }); announce('Plafond mis à jour'); ui.pollComm?.(); await loadTasks(); } catch (x) { fail(err, x); } } },
+      h('p', { class: 'note' }, `Exécutions réelles : ${t.runsUsed ?? 0} sur ${t.runCap}. Au-delà, plus aucune exécution ne démarre pour cette mission.`),
+      h('label', {}, 'Plafond d’exécutions de la mission', input), h('button', { type: 'submit' }, 'Modifier le plafond'), err);
+  }
+  // Quota local d'Archipel (il protège vos abonnements) : réglable, borné ; ce n'est pas la limite réelle de l'abonnement Claude.
+  function limitsForm(l) {
+    const err = errBox(), out = h('p', { class: 'note', role: 'status' });
+    const day = h('input', { type: 'number', min: '1', max: String(l.ceilings.runsPerDay), step: '1', value: String(l.runsPerDay), 'aria-label': 'Quota quotidien d’exécutions' });
+    const root = h('input', { type: 'number', min: '1', max: String(l.ceilings.runsPerRoot), step: '1', value: String(l.runsPerRoot), 'aria-label': 'Plafond d’exécutions par mission' });
+    return h('form', { class: 'memory-form', onsubmit: async (e) => { e.preventDefault(); err.textContent = ''; try { await send('POST', '/api/comm/limits', { runsPerDay: Number(day.value), runsPerRoot: Number(root.value) }); announce('Plafonds enregistrés'); await loadActivity('Plafonds enregistrés.'); } catch (x) { fail(err, x); } } },
+      h('label', {}, 'Quota quotidien d’exécutions (tâches et réponses)', day), h('label', {}, 'Plafond d’exécutions par mission (défaut)', root), h('button', { type: 'submit' }, 'Enregistrer les plafonds'), out, err);
   }
   function delegateForm() {
     const err = errBox(), out = h('p', { class: 'note', role: 'status' });
@@ -268,7 +284,7 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
   async function loadActivity(msg = '') {
     reload = () => loadActivity();
     try {
-      const [act, usage, runs, status, check, shop, engines] = await Promise.all([get('/api/comm/activity'), get('/api/comm/usage'), get('/api/comm/runs?limit=30'), get('/api/comm/status'), get('/api/comm/check'), get('/api/shop/status').catch(() => null), get('/api/engines').catch(() => null)]);
+      const [act, usage, runs, status, check, shop, engines, limits] = await Promise.all([get('/api/comm/activity'), get('/api/comm/usage'), get('/api/comm/runs?limit=30'), get('/api/comm/status'), get('/api/comm/check'), get('/api/shop/status').catch(() => null), get('/api/engines').catch(() => null), get('/api/comm/limits')]);
       const err = errBox(), out = h('p', { class: 'note', role: 'status' }, msg);
       const sync = h('button', { type: 'button', class: 'primary', onclick: async () => { sync.disabled = true; try { const r = await send('POST', '/api/comm/import'); announce('Journal importé'); await loadActivity(`Journal : ${r.applied} appliqué(s), ${r.superseded} plus ancien(s) conservé(s), ${r.invalid} invalide(s).${r.warnings.length ? ` ${r.warnings.slice(0, 3).join(' ')}` : ''}`); } catch (x) { fail(err, x); sync.disabled = false; } } }, 'Importer le journal des autres ordinateurs');
       put(box.activity,
@@ -276,6 +292,8 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
         h('p', { class: 'note' }, `${act.maxActive} agents actifs au maximum à la fois. Claude Code ${status.engines.claudeCode ? 'détecté' : 'non détecté'} · Codex ${status.engines.codexCli ? 'détecté' : 'non détecté'} (« détecté » : présent sur le PC, pas forcément connecté).`),
         shop && shopSection(shop),
         h('h3', {}, 'Coûts et quotas'), h('p', {}, costLine(usage)), usage.byEngine.length > 0 && h('ul', {}, usage.byEngine.map((e) => h('li', {}, engineLine(e)))), h('p', { class: 'note' }, usage.note),
+        h('ul', { class: 'note' }, [usage.accounting.apiEquivalent.note, usage.accounting.billed.note, `Quotas locaux d’Archipel : ${usage.accounting.local.runsPerDay} exécutions par jour, ${usage.accounting.local.runsPerRoot} par mission (réglables ci-dessous ; ils protègent vos abonnements, ils ne les mesurent pas).`, usage.accounting.subscription.note].map((t) => h('li', {}, t))),
+        limitsForm(limits),
         h('h3', {}, 'Quota observé chez le fournisseur'),
         engines?.signals?.length ? h('ul', {}, engines.signals.map((s) => h('li', {}, signalLine(s), s.blocking && h('p', { class: 'err' }, s.blocking),
           s.resumable && confirmBtn('Reprendre…', 'Confirmer la reprise', async () => { await send('POST', '/api/engines/claude/resume', { source: s.source, confirm: true }); announce('Reprise confirmée'); await loadActivity('Reprise confirmée.'); }))))

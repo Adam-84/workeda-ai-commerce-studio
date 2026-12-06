@@ -23,6 +23,7 @@ const runState = (refusal, observed) => (refusal && observed.cost == null && !ob
 const NOT_SHARED = '[Résultat issu de données DSers/17TRACK/imports/Shopify Admin : non transmis (accès différent ou tâche qui lit le web).]';
 export function createOrchestrator({ studio, profiles = () => [], runner = realClaude, memoryFor = () => '', maxActive = LIMITS.maxActive, pumpEveryMs = 0, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '' } = {}) {
   const comm = studio.comm;
+  const fictive = comm.scenario === 'fictive'; // essai fictif : aucun web, catalogue ni intégration, même si une tâche en base les réclamait
   const active = new Map();      // clé d'exécution → { agentId, runId, taskId, threadId, kind, startedAt }
   const inflight = new Set();
   let pumping = false, timer = null, lastPump = { at: null, quota: false };
@@ -57,11 +58,12 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     const recent = shown.map((m) => ({ who: m.senderType === 'agent' ? comm.nameOf(m.senderAgentId) : 'Propriétaire', at: m.createdAt, body: m.body, kind: m.kind, integrations: (m.taskId && comm.task(m.taskId)?.withIntegrations) || [] }));
     // Messages réellement présents dans le prompt (fil récent, résultats des tâches attendues, demande elle-même) : seuls ceux-là seront accusés.
     const included = new Set([...shown.map((m) => m.id), ...visible.filter((m) => (m.kind === 'result' && task.dependsOn.includes(m.taskId)) || (m.kind === 'delegation' && m.taskId === task.id)).map((m) => m.id)]);
-    const web = task.allowWeb ? webToolsOf(profile) : [];
-    const catalog = task.withCatalog ? studio.shop?.latest() ?? null : null;
+    const web = task.allowWeb && !fictive ? webToolsOf(profile) : [];
+    const withCatalog = task.withCatalog && !fictive;
+    const catalog = withCatalog ? studio.shop?.latest() ?? null : null;
     // Intégrations (DSers, 17TRACK) : accès vérifié ICI, côté serveur, agent par agent ; relevés déjà en cache (aucun appel réseau, aucun quota consommé).
     // Une exécution qui lit le web n'en reçoit aucune : une page piégée ne doit pas pouvoir faire sortir des données fournisseur.
-    const wantsInts = (task.withIntegrations ?? []).length > 0 && Boolean(studio.integrations);
+    const wantsInts = (task.withIntegrations ?? []).length > 0 && Boolean(studio.integrations) && !fictive;
     const ints = wantsInts && !task.allowWeb ? studio.integrations.promptFor({ agentSlug: profile.slug, integrations: task.withIntegrations }) : null;
     const intsNote = wantsInts && task.allowWeb ? '[Données DSers/17TRACK/imports/Shopify Admin NON fournies : cette tâche lit le web, ce qui interdit de leur donner accès. N\'en invente aucune.]' : '';
     // Provenance : un résultat ou un message issu de données DSers/17TRACK/imports/Shopify Admin n'est transmis qu'à une tâche qui a la MÊME demande, l'accès accordé,
@@ -74,10 +76,10 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     const memoryText = web.length ? '' : scrubContacts(memoryFor(participants(thread), { missionId: task.missionId, query: `${mission?.title ?? ''} ${task.instruction}` }));
     const peers = canDelegate ? roster().filter((a) => a.id !== task.assigneeId && mayDelegate(profile, a.slug)) : [];
     return {
-      web, included, provided: [...(task.withCatalog ? (catalog?.sourceUrls ?? []) : []), ...(ints?.provided ?? [])],
-      system: taskSystemPrompt(fichePrompt(profile), { name: me.name, role: me.role, department: me.department, web: web.length > 0, canDelegate, catalog: task.withCatalog, integrations: wantsInts }),
+      web, included, provided: [...(withCatalog ? (catalog?.sourceUrls ?? []) : []), ...(ints?.provided ?? [])],
+      system: taskSystemPrompt(fichePrompt(profile), { name: me.name, role: me.role, department: me.department, web: web.length > 0, canDelegate, catalog: withCatalog, integrations: wantsInts }),
       // Nettoyer les textes libres séparément : seuls les blocs réellement projetés conservent leurs identifiants typés.
-      prompt: scrubContacts(taskPrompt({ task, requester, deps: depsSafe, thread: recentSafe, memoryText, catalogText: task.withCatalog ? catalogPrompt(catalog) : '', integrationsText: '', roster: peers, web: web.length > 0, canDelegate, mission })) + (ints?.text || intsNote ? `\n\n${ints?.text || intsNote}` : '')
+      prompt: scrubContacts(taskPrompt({ task, requester, deps: depsSafe, thread: recentSafe, memoryText, catalogText: withCatalog ? catalogPrompt(catalog) : '', integrationsText: '', roster: peers, web: web.length > 0, canDelegate, mission })) + (ints?.text || intsNote ? `\n\n${ints?.text || intsNote}` : '')
     };
   }
 
@@ -127,7 +129,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
         if (missing.length || web) { comm.setTaskState(task.id, 'blocked', web ? 'Demande issue de données DSers/17TRACK/imports/Shopify Admin : refusée pour une tâche qui lit le web. Le propriétaire doit la relancer sans web.' : `Demande issue de données DSers/17TRACK/imports/Shopify Admin : ${profile.displayName ?? profile.slug} n'a pas reçu l'accès (${missing.join(', ')}). Accordez-le dans l'Integration Center ou reformulez.`); return; }
       }
       if (task.automationKey && !comm.automationAllowed(task)) { comm.setTaskState(task.id, 'blocked', 'Automatisation suspendue, permission ou source modifiée.'); return; }
-      if (task.withCatalog && !task.automationKey) await studio.shop?.ensureFresh(); // relevé en lecture seule, daté ; ne lève jamais
+      if (task.withCatalog && !fictive && !task.automationKey) await studio.shop?.ensureFresh(); // relevé en lecture seule, daté ; ne lève jamais
       const built = buildTask(task);
       if (task.automationKey && !comm.automationAllowed(task)) { comm.setTaskState(task.id, 'blocked', 'Autorisation retirée avant lancement.'); return; }
       run = comm.startRun({ agentId, kind: 'task', taskId: task.id, threadId: task.threadId, model: engine.model, provider: engine.provider, web: built.web.length > 0 });
@@ -143,6 +145,9 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
       succeed(task, ended, text, seen.state, inbox);
     } catch (e) {
       if (run) fail(task, run, e);
+      // Refus du dernier garde-fou (course entre deux démarrages) : la tâche attend, aucun essai n'est consommé.
+      else if (e?.limit === 'day') { try { comm.setTaskState(task.id, 'queued', short(e.message, 200), { extra: { attempts: Math.max(0, task.attempts - 1) } }); } catch { /* déjà dans un autre état */ } }
+      else if (e?.limit === 'root') { try { comm.setTaskState(task.id, 'blocked', short(e.message, 200)); } catch { /* déjà dans un autre état */ } }
       else { try { comm.setTaskState(task.id, 'failed', `Impossible de préparer l’exécution : ${short(e.message, 200)}`); } catch { /* déjà dans un autre état */ } }
     } finally { clearInterval(heartbeat); active.delete(key); }
   }
@@ -232,7 +237,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     if (busyAgents().has(agentId)) throw bad(`${a.name} est déjà au travail.`, 409);
     if (active.size >= maxActive) throw bad(`${maxActive} agents travaillent déjà : réessayez dans un instant.`, 429);
     const over = comm.budgetExceeded(t.missionId); if (over) throw bad(over, 409); // les réponses d'un fil de mission comptent dans son budget
-    if (comm.quotaExceeded()) throw bad(`Quota quotidien de ${LIMITS.maxRunsPerDay} exécutions atteint : réessayez demain.`, 429);
+    if (comm.quotaExceeded()) throw bad(`Quota quotidien de ${comm.limits().runsPerDay} exécutions atteint : réessayez demain.`, 429);
     const msgs = comm.visibleMessages(threadId, agentId, 30); // seulement ce qui a été adressé à cet agent
     if (!msgs.length) throw bad('Écrivez d’abord un message dans le fil.');
     if (msgs.at(-1).senderAgentId === agentId) throw bad(`${a.name} vient déjà de répondre.`, 409);
