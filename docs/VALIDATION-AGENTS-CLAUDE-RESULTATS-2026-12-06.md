@@ -88,13 +88,13 @@ Total : 7 exécutions (Sonnet 3, Haiku 4), **0,2332 $** équivalent API (Sonnet 
 
 ## 8. Corrections apportées après l'essai (autorisées : « Les corriger »)
 
-Tests écrits d'abord (, 5 tests, 3 en échec avant correction), puis suite complète : **659 / 659**.
+Tests écrits d'abord (`test/trial-findings.test.js`, 5 tests, 3 en échec avant correction), puis suite complète : **659 / 659**.
 
 | Constat | Correction | Fichiers |
 |---|---|---|
-| Le champ « Contexte » d'une mission n'atteignait pas les agents | Transmis, **borné à 2 000 caractères et cadré comme donnée non fiable**, **seulement pour une demande du propriétaire** ; une sous-mission déléguée par un agent ne le reçoit toujours pas (choix de prudence : elle ne voit que la consigne de son collègue). Le formulaire de mission l'explique désormais |  (),  |
-| JSON de Noah invalide (N) stocké en texte brut | Réparation limitée aux chaînes JSON : barre oblique inverse suivie d'un caractère non valide conservée, saut de ligne ou tabulation bruts échappés. Un texte toujours invalide reste du texte libre. Vérifié sur la vraie réponse de Noah de l'essai : analysée comme réponse structurée |  () |
-| « Vérifié » lu comme « exact » | Le niveau « run » s'affiche **« Exécution terminée »** (plus « Vérifié ») avec la mention que l'exactitude n'est pas garantie ; les listes de tâches disent « résultat enregistré » ; l'aide des Comms explique la nuance. Le modèle de données () est inchangé : aucune migration | ,  |
+| Le champ « Contexte » d'une mission n'atteignait pas les agents | Transmis, **borné à 2 000 caractères et cadré comme donnée non fiable**, **seulement pour une demande du propriétaire** ; une sous-mission déléguée par un agent ne le reçoit toujours pas (choix de prudence : elle ne voit que la consigne de son collègue). Le formulaire de mission l'explique désormais | `src/comm-core.js` (`taskPrompt`), `public/missions.js` |
+| JSON de Noah invalide (`\N`) stocké en texte brut | Réparation limitée aux chaînes JSON : barre oblique inverse suivie d'un caractère non valide conservée, saut de ligne ou tabulation bruts échappés. Un texte toujours invalide reste du texte libre. Vérifié sur la vraie réponse de Noah de l'essai : analysée comme réponse structurée | `src/comm-core.js` (`repairJsonStrings`) |
+| « Vérifié » lu comme « exact » | Le niveau « run » s'affiche **« Exécution terminée »** (plus « Vérifié ») avec la mention que l'exactitude n'est pas garantie ; les listes de tâches disent « résultat enregistré » ; l'aide des Comms explique la nuance. Le modèle de données (`verified`) est inchangé : aucune migration | `public/comm-view.js`, `public/comm-ui.js` |
 
 Limites : le contexte transmis change le texte envoyé à Claude pour les prochaines demandes du propriétaire ; il n'a pas été rejoué avec un vrai appel Claude (aucune nouvelle exécution réelle n'a été lancée). La réparation JSON ne couvre que ces deux cas.
 
