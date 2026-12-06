@@ -70,3 +70,11 @@ Les pages `developers.openai.com/codex/*` redirigent désormais (HTTP 308) vers 
 - Les points 1 et 3 reposent sur la documentation et les notes de version, pas sur une observation faite aujourd'hui.
 - Codex Watch (rapport du 06/12/2026) signale 0.165 à 0.174 comme « pertinentes » par mots-clés : détection heuristique, lecture humaine nécessaire.
 - Le fichier `.github/workflows/codex-watch.yml` est présent dans `main`. Son activité côté GitHub (planification, issues) n'a pas été vérifiée ici.
+
+## 7. Statut de la phase 7 après la finalisation V3 (6 décembre 2026)
+
+- **Le runner autonome Codex reste désactivé.** Aucune exécution Codex n'est lancée par Archipel ; aucun jeton OpenAI n'est utilisé. Condition de réouverture : la frontière d'isolation externe et les cinq preuves de la section 4, puis votre autorisation.
+- **La sonde refusée par les permissions n'a pas été relancée** ni contournée (cf. section 6). Elle reste une procédure à exécuter par vous, en opt-in.
+- **Codex Watch reste opérationnel** : rapport, référence (`tools/codex-watch/baseline.json`) et tests inchangés ; la détection est heuristique (mots-clés) et exige une lecture humaine.
+- **Limites restantes** : (1) blocage n°2 reproduit sur 0.174.0 par documentation, non réobservé aujourd'hui ; (2) authentification serveur (clé API ou abonnement) non décidée ; (3) isolation conteneur non construite.
+- **Cette phase ne bloque plus le reste du travail** : les autres chantiers (quotas, mémoire, automatisations, PWA, cloud) n'en dépendent pas ; l'intégration Codex est reportée jusqu'à ces décisions.

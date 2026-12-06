@@ -34,8 +34,8 @@ Erreurs et états de chargement : un titre de mission vide est refusé par le ch
 | 1 | `GET /assets/characters/manifest.json` → 404 à chaque chargement : sonde volontaire d'un fichier optionnel (le code traitait déjà l'absence comme « personnages générés »), mais une erreur rouge dans la console | Faible (bruit) | **Corrigé** : manifeste vide livré, le chargeur l'ignore sans avertissement (commit 3a4d8a1, test ajouté). Remplacer ce fichier quand vous ajoutez vos sprites |
 | 2 | `GET /api/operations` → 404 en mode local : sonde du mode central ; le tableau de bord traite le 404 comme « mode local » (« Sauvegarde automatique réservée au serveur central ») | Aucune | **Attendu**, non modifié |
 | 3 | Enregistrer le formulaire des consignes **vide** inscrit « Modifiées le … » sans contenu | Cosmétique | Non corrigé (à décider : refuser le vide ou l'accepter comme « effacer ») |
-| 4 | `HEAD` sur un fichier statique (ex. `/sw.js`) renvoie 404 JSON alors que `GET` renvoie 200 | Faible (sondes de disponibilité par HEAD) | Non corrigé |
-| 5 | Échec d'enregistrement du service worker dans le navigateur intégré | À confirmer | Non reproduit côté serveur ; à tester dans Chrome |
+| 4 | `HEAD` sur un fichier statique (ex. `/sw.js`) renvoie 404 JSON alors que `GET` renvoie 200 | Faible | **Corrigé** : HEAD servi pour les fichiers publics (test `pwa-install`) |
+| 5 | Échec d'enregistrement du service worker dans le navigateur intégré | Environnemental | **Diagnostiqué** : même `/pwa.js` échoue dans ce navigateur intégré ; le serveur répond correctement. Désormais visible (bandeau « Installation et mode hors connexion indisponibles ici », Archipel reste utilisable) ; cache lié à l'empreinte du contenu ; install/hors ligne **non vérifiés dans Chrome réel** (non connecté) |
 | 6 | Un autre processus Node (PID 24788, démarré à 19:22, avant cet audit) répond « Archipel » sur le port 4399 | À vérifier par vous | Je n'y ai pas touché ; il ne vient pas de cette session |
 
 ## 3. Automatisations (étape 4)

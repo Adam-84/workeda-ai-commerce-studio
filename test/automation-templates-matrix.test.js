@@ -68,3 +68,24 @@ test('general suspension: no manual occurrence of any template produces a missio
     assert.equal(s.automation.list().filter((r) => r.enabled).length, 0, 'resuming does not enable anything');
   } finally { s.close(); }
 });
+
+// --- plafonds d'exécutions : une automatisation ne contourne jamais le quota local ---------------------------------------------
+import { createOrchestrator } from '../src/comm-run.js';
+test('un quota journalier atteint garde la tâche d’une automatisation en file : aucun modèle appelé, rien d’exécuté en douce', async () => {
+  const s = createStudio(':memory:', { automationIdentity: 'caps-pc', shopConnector: null, env: {} });
+  s.syncAgentFiles(profiles);
+  try {
+    let calls = 0;
+    s.comm.setLimits({ runsPerDay: 1 });
+    s.comm.startRun({ agentId: s.comm.agentOfSlug('sophia'), kind: 'reply' }); // le quota du jour est déjà consommé par ailleurs
+    s.automation.designate({ confirm: true });
+    const d = s.automation.save({ name: 'Suivi', agentSlug: 'olivia', objective: 'Résumer les états accessibles', sources: ['missions'], allowAi: true, trigger: { kind: 'time', schedule: { kind: 'daily', time: '09:00' } } });
+    s.automation.activate(d.id, { confirm: true, ai: true }); s.automation.manual(d.id, { confirm: true });
+    const worker = createAutomationRunner({ studio: s }); await worker.tick();
+    const orch = createOrchestrator({ studio: s, profiles: () => profiles, runner: async () => { calls += 1; return 'ne doit pas être appelé'; } });
+    orch.pump(); await orch.idle(); await worker.tick();
+    assert.equal(calls, 0);
+    assert.equal(orch.activity().lastPump.quota, true);
+    assert.equal(s.comm.listTasks({ state: 'queued' }).length, 1, 'la tâche attend demain, elle n’est ni perdue ni lancée');
+  } finally { s.close(); }
+});
