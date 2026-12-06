@@ -77,6 +77,7 @@ async function loadUserSprites() {
   try {
     const r = await fetch('/assets/characters/manifest.json'); if (!r.ok) return; // absent : personnages générés
     const m = await r.json();
+    if (Array.isArray(m.variants) && !m.variants.length) return; // manifeste livré vide : aucun sprite fourni, personnages générés
     if (!m.license?.trim() || !Array.isArray(m.variants) || !m.variants.length || m.frameWidth !== 64 || m.frameHeight !== 64) { console.warn('Sprites ignorés : manifest sans licence, sans variantes ou pas en 64×64.'); return; }
     const load = (src) => new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error(`image introuvable : ${src}`)); i.src = `/assets/characters/${encodeURI(src)}`; });
     userSprites = await Promise.all(m.variants.map(async (v) => Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, sh]) => [k, { img: await load(sh.src), frames: Math.max(1, sh.frames | 0) }])))));

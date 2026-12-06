@@ -45,4 +45,4 @@ Par défaut, la carte dessine des personnages provisoires dans le code (`public/
 - Une feuille d'état manquante retombe sur `idle` ; une feuille `walk-*` manquante retombe sur le personnage généré (dessiné par le code).
 - L'état affiché vient **toujours** de la base (`idle`, `working`, `waiting`, `blocked`) : un sprite ne crée jamais d'activité.
 
-Le nom `manifest.example.json` n'est pas chargé : copiez-le en `manifest.json` une fois vos images en place.
+Le fichier `manifest.json` livré est vide (`"variants": []`) : aucun sprite fourni, les personnages restent dessinés par le code et le navigateur ne signale plus de 404. Le nom `manifest.example.json` n'est pas chargé : copiez son contenu dans `manifest.json` une fois vos images en place.
