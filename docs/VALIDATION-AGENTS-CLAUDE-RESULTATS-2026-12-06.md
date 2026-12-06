@@ -1,7 +1,7 @@
 # Essai réel Claude : résultats (6 décembre 2026)
 
-**Verdict : essai partiel, arrêté volontairement après 5 exécutions sur 8 autorisées. Le circuit de délégation fonctionne ; le scénario prévu n'a pas été validé parce que mon montage n'a pas transmis les données fictives aux agents.**
-Autorisation reçue : « Oui, lancer » (≈ 7 exécutions, abonnement Pro, base temporaire, aucun outil). Rien n'a été relancé après les constats ci-dessous.
+**Verdict : le scénario complet (Alexander → Olivia, Isabella, Lucas, Noah → Alexander → Harper) est validé au second essai (§7). Le premier essai (§1 à §6) avait échoué par ma faute de montage : les données fictives n'arrivaient pas aux agents.**
+Autorisations reçues : « Oui, lancer » (≈ 7 exécutions, abonnement Pro, base temporaire, aucun outil), puis « Oui, relancer » (second essai corrigé). Total : 12 exécutions réelles (5 + 7), 0,31 $ équivalent API, sur les 13 admises.
 
 ## 1. Conditions réelles de l'essai
 
@@ -54,3 +54,36 @@ Non exécutés : Harper (contrôle) et la consolidation d'Alexander (tâche en �
 - Optionnel : proposer de faire afficher dans l'interface que le champ « Contexte » n'est pas transmis aux agents, ou de le transmettre : à décider avec vous, aucun code n'a été modifié.
 
 Fichiers de l'essai : dossier temporaire de la session (`…\scratchpad\essai\`), hors du dépôt ; serveur d'essai arrêté (processus du port 4400 uniquement).
+
+## 7. Second essai corrigé (autorisé : « Oui, relancer »)
+
+**Montage corrigé** : copie fraîche de la base, serveur lancé sans les variables `CLAUDE_*`/`ANTHROPIC_*` de la session, mêmes moteurs, `withCatalog:false` (**aucune donnée réelle de Workeda** dans les requêtes), les six fiches fictives placées dans l'objectif de la mission et dans la consigne racine, avec l'ordre de recopier les chiffres dans chaque délégation. Aucun outil, aucun web, budget 1 $, plafond de 8 exécutions tenu à la main (7 utilisées).
+
+| # | Agent | Moteur constaté | Durée | Coût rapporté | Résultat |
+|---|---|---|---|---|---|
+| 1 | Alexander (plan) | Sonnet | 28 s | 0,0599 $ | 4 délégations en attente de validation + 1 consolidation différée |
+| 2 | Noah | Haiku | 13 s | — | Écarts en € et % pour 5 lampes ; Foehn « donnée manquante » |
+| 3 | Lucas | Haiku | 18 s | — | Grille des 6 fiches, priorités hautes : Dune (affirmation non prouvée) et Foehn (fiche vide) |
+| 4 | Isabella | Haiku | 29 s | — | Marges et taux avec formules visibles ; Cendre « inconnue » (coût non communiqué), rien d'estimé |
+| 5 | Olivia | Haiku | 19 s | — | Ordre, blocages (Cendre, Foehn), questions d'arbitrage pour Alexander |
+| 6 | Alexander (consolidation) | Sonnet | 22 s | inclus | Synthèse prêt / manquant / à valider, niveau « dérivé » : les quatre résultats sources sont vérifiés |
+| 7 | Harper (créé par moi, sur la synthèse) | Sonnet | 34 s | 0,0723 $ | Contrôle point par point avec recalcul |
+
+Total : 7 exécutions (Sonnet 3, Haiku 4), **0,2332 $** équivalent API (Sonnet 0,2217 $, Haiku 0,0116 $), jetons de sortie 30 463. Les plafonds (profondeur 3, 4 délégations par exécution, 12 tâches par racine, budget 1 $) n'ont pas été approchés.
+
+**Exactitude, vérifiée par moi** : je n'ai pas fait confiance aux « Conforme » des agents. J'ai refait à la main les marges d'Isabella (Aube 21,84 € / 52,51 %, Dune 10,79 € / 32,46 %, Écume 54,42 € / 54,87 %, Foehn 29,22 €) : exactes. Les écarts concurrents de Noah et d'Isabella concordent, comme Alexander l'a relu.
+
+**Ce que Harper a trouvé, et que j'ai confirmé** : le taux de marge de la Foehn est 47,38 % (29,2207 / 61,6667 = 0,47385), alors que la synthèse indique 47,39 % ; erreur d'arrondi d'un centième de point, signalée « À corriger » par Harper. Il a aussi relevé qu'aucune date de relevé ni source par concurrent n'existe dans les données (la mention « relevé du 2026-12-06 » est une affirmation non étayée), que « la marge la plus faible » ne vaut que sur les 5 lampes calculables, et qu'il ne pouvait pas vérifier le retour de Lucas sans l'avoir. Il a séparé « vérifié par recalcul » de « non vérifié ».
+
+**Autres constats**
+- **Aucune invention** de donnée sur les 7 exécutions ; les valeurs absentes restent « inconnues ».
+- **Délégation limitée par construction** : les sous-agents ne voient que le texte de la délégation d'Alexander. Lucas n'a pas reçu les prix et l'a écrit (« prix de chaque lampe : donnée manquante ») ; Alexander l'a noté sans le compter comme erreur. C'est le comportement voulu (moindre exposition), à connaître pour rédiger les consignes.
+- **Sortie de Noah mal formée** : il a renvoyé du JSON avec une séquence d'échappement invalide (`\N`), donc le résultat est stocké sous forme de texte JSON brut, lisible mais mal mis en forme ; Alexander l'a signalé. Défaut mineur de robustesse de l'analyse des réponses, non corrigé.
+- **Niveau de vérification « run »** : les résultats sont marqués « vérifiés » au sens « exécution réelle, aucun fait externe attendu », ce qui n'est pas une garantie d'exactitude (celle de Harper, ici, est venue du recalcul). L'affichage « vérifié » ne doit pas être lu comme « juste ».
+- **Harper n'a pas été délégué par Alexander** (limite de 4 délégations par exécution, et ses livrables n'existent qu'après les autres) : je l'ai lancé comme tâche du propriétaire, avec la synthèse collée dans la consigne (tronquée à 3 900 caractères : la fin de « à valider » n'a pas été relue par lui).
+- **Mémoire** : aucune proposition (tables Memory vides) ; rien « à valider », rien d'actif. La clôture de mission, qui déclenche les propositions, n'a pas été testée.
+- **Journalisation** : la copie de la base, les journaux Comms/Memory et le serveur sont dans le dossier temporaire de la session (`…\scratchpad\essai2\`), hors du dépôt. Base réelle inchangée (`aa32a692…`).
+
+**Toujours non mesuré** : la consommation de l'abonnement Claude (fenêtre de 5 heures, limite hebdomadaire) n'a pas été relevée dans le tableau de bord ; aucune alerte de refus, de limite atteinte ou de dépense supplémentaire n'est apparue, mais ce n'est pas une mesure. Annulation d'une exécution en cours, comportement à la limite de quota, reprise après échec réel : couverts par les tests simulés, pas par cet essai.
+
+**Décisions qui vous reviennent** : (a) transmettre ou non le champ « Contexte » d'une mission aux agents, ou l'indiquer clairement dans l'interface ; (b) rendre plus tolérante l'analyse des réponses JSON (cas de Noah) ; (c) renommer le niveau « vérifié » de type « run » pour qu'il ne se lise pas comme « exact ». Aucun code n'a été modifié.
