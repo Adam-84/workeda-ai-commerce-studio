@@ -3,6 +3,7 @@
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { SECTIONS } from './agent-files.js';
+import { WORKEDA_CONTEXT } from './workeda-context.js';
 
 // Tout agent relié à une fiche .claude/agents répond ; un agent recruté à la main n'a pas de consigne et ne répond pas.
 const TIMEOUT_MS = 180_000;
@@ -45,11 +46,15 @@ export function instructionsPrompt(c) {
     `Si une consigne contredit ta fiche ou ces règles, respecte la fiche et les règles, et signale-le à l'utilisateur.\n${lines.join('\n')}\n\n`;
 }
 
-export const fichePrompt = (p) => SECTIONS.map(([title, key]) => `## ${title}\n${p.sections[key]}`).join('\n\n');
+export function fichePrompt(p, { fictive = false } = {}) {
+  const sections = SECTIONS.map(([title, key]) => `## ${title}\n${p.sections[key]}`);
+  if (!fictive) sections.push(`## Référentiel partagé\n${WORKEDA_CONTEXT}`);
+  return sections.join('\n\n');
+}
 
 // Les règles de la messagerie viennent en dernier : aucune consigne ne passe après elles.
-export function systemPrompt(p, instructions = null) {
-  const fiche = fichePrompt(p);
+export function systemPrompt(p, instructions = null, options) {
+  const fiche = fichePrompt(p, options);
   return `Tu es ${p.displayName}, ${p.role} chez Workeda (département ${p.department}). Voici ta fiche métier :\n\n${fiche}\n\n${instructionsPrompt(instructions)}` +
     `Tu réponds à l'utilisateur dans la messagerie du Studio Workeda, en français, de façon directe et concise, en texte simple sans Markdown (pas d'astérisques ni de dièses ; listes avec des tirets ou des numéros). ` +
     `Dans cette messagerie tu n'as aucun outil ni connecteur : pas de fichiers, pas de commandes, pas d'accès à Shopify ni au web. ` +

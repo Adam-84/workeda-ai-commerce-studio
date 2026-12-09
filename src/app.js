@@ -303,7 +303,7 @@ export function createApp({ studio, publicDir, skills, browserManager, browserAu
     const line = (data) => { if (!res.writableEnded) res.write(JSON.stringify(data) + '\n'); };
     const seen = observeTools(), run = openRun(agentId, kind, engine);
     try {
-      const text = await runClaude({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId)), prompt, onText: (t) => line({ type: 'text', text: t }), onEvent: seen.feed });
+      const text = await runClaude({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId), { fictive: studio.comm.scenario === 'fictive' }), prompt, onText: (t) => line({ type: 'text', text: t }), onEvent: seen.feed });
       closeRun(run, seen.state);
       const check = checkModel(engine.model, seen.state.models);
       line({ type: 'done', message: save(text), ...(check.status === 'mismatch' ? { warning: mismatchText(check) } : {}) });
