@@ -274,6 +274,8 @@ export function createBrowserBridge({ engine, authorizeRun = () => true, now = D
     issue, call, summary: runId => finished.get(runId) ?? null, release: (runId, reason = 'ended') => { const run = byRun.get(runId); return run ? release(run, reason) : Promise.resolve(finished.get(runId) ?? null); },
     visited: runId => [...(byRun.get(runId)?.visited ?? finished.get(runId)?.visited ?? [])],
     status: () => [...byRun.values()].filter(run => !run.ended).map(run => ({ runId: run.id, agent: run.agent, missionId: run.missionId, session: run.session, used: { ...run.used }, suspended: run.suspended, until: run.until })),
-    async halt() { halted = true; await Promise.allSettled([...byRun.values()].map(run => release(run, 'halted'))); }
+    async halt() { halted = true; await Promise.allSettled([...byRun.values()].map(run => release(run, 'halted'))); },
+    // Reprise : uniquement appelée par l'orchestrateur après la confirmation explicite du propriétaire.
+    resume() { halted = false; }
   };
 }

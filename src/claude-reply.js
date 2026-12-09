@@ -4,6 +4,7 @@ import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { terminateTree } from './process-control.js';
 import { SECTIONS } from './agent-files.js';
 import { WORKEDA_CONTEXT } from './workeda-context.js';
 
@@ -226,21 +227,33 @@ export function runnerEnv(env = process.env) {
 
 // onEvent(event) reçoit chaque événement stream-json (outils réellement appelés, coût…) : le Studio s'en sert pour vérifier ce que
 // l'agent a consulté au lieu de le croire sur parole.
-export function runClaude({ model, system, prompt, onText, onEvent, tools = [], mcp = null, spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, isolation }) {
+// signal : arrêt d'urgence. À l'abandon, le processus « claude » et ses descendants (serveur MCP…) sont arrêtés (progressivement, puis de force, voir process-control.js),
+// plus aucune sortie n'est transmise, et la promesse est rejetée avec { halted: true, stopReport }.
+export const haltedError = (stopReport) => Object.assign(new Error('Exécution interrompue par l’arrêt d’urgence.'), { halted: true, noRetry: true, stopReport });
+export function runClaude({ model, system, prompt, onText, onEvent, tools = [], mcp = null, spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, isolation, signal = null, stop = {}, terminate = terminateTree, onProcess = null }) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(haltedError({ pid: null, pids: [], graceful: true, forced: [], residual: [], errors: [], stopped: true, notStarted: true }));
     // Dossier de travail vide, créé pour cette exécution : aucun fichier de contexte (CLAUDE.md…) ne peut s'y trouver.
     let child, cwd = null;
     try {
       cwd = mkdtempSync(join(tmpdir(), 'archipel-run-'));
       child = spawn('claude', claudeArgs(model, system, { tools, mcp, isolation: isolation ?? (spawn === nodeSpawn ? isolationFlags() : undefined) }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: runnerEnv() });
     } catch (e) { if (cwd) try { rmSync(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* sans conséquence */ } return reject(new Error(explain(e.message))); }
-    let buffer = '', streamed = '', result = null, stderr = '', settled = false;
-    const finish = (error, text) => { if (settled) return; settled = true; clearTimeout(timer); try { rmSync(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* sans conséquence */ } error ? reject(error) : resolve(text); };
-    const timer = setTimeout(() => { child.kill(); finish(new Error('Claude n’a pas répondu à temps (3 minutes). Réessayez.')); }, timeoutMs);
+    try { onProcess?.(child.pid); } catch { /* observation défaillante : sans effet */ }
+    let buffer = '', streamed = '', result = null, stderr = '', settled = false, halting = false;
+    const onAbort = () => {
+      if (halting || settled) return;
+      halting = true; clearTimeout(timer);
+      Promise.resolve().then(() => terminate(child, stop)).then((report) => finish(haltedError(report)), (e) => finish(haltedError({ pid: child?.pid ?? null, pids: [], graceful: false, forced: [], residual: [null], errors: [String(e?.message ?? e).slice(0, 200)], stopped: false })));
+    };
+    const finish = (error, text) => { if (settled) return; settled = true; clearTimeout(timer); signal?.removeEventListener?.('abort', onAbort); try { rmSync(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* sans conséquence */ } error ? reject(error) : resolve(text); };
+    const timer = setTimeout(() => { void Promise.resolve().then(() => terminate(child, stop)).catch(() => {}); finish(new Error('Claude n’a pas répondu à temps (3 minutes). Réessayez.')); }, timeoutMs);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
     child.on('error', (e) => finish(new Error(e.code === 'ENOENT' ? 'Claude Code est introuvable sur ce PC (commande « claude » absente du PATH).' : explain(e.message))));
     child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
+      if (halting) return; // après l'ordre d'arrêt, plus rien n'est lu ni transmis
       buffer += chunk;
       let i;
       while ((i = buffer.indexOf('\n')) >= 0) {
@@ -254,6 +267,7 @@ export function runClaude({ model, system, prompt, onText, onEvent, tools = [], 
       }
     });
     child.on('close', (code) => {
+      if (halting) return; // l'issue est décidée par l'arrêt d'urgence
       if (result && !result.is_error && result.subtype === 'success' && (result.result ?? streamed).trim()) return finish(null, (result.result ?? streamed).trim());
       finish(new Error(explain(result?.result || result?.errors?.join(' ') || stderr || (code ? `code de sortie ${code}` : 'réponse vide'))));
     });

@@ -199,7 +199,11 @@ export function createApp({ studio, publicDir, skills, browserManager, browserAu
       'POST /api/comm/delegations': (d) => { const r = comm.createTask(delegationInput(d), { type: 'user' }); orch.pump(); return r; },
       'POST /api/comm/notifications/seen': () => comm.markSeen(),
       'POST /api/comm/import': () => comm.importJournal(),
-      'POST /api/comm/pump': () => { orch.pump(); return orch.activity(); }
+      'POST /api/comm/pump': () => { orch.pump(); return orch.activity(); },
+      // Arrêt d'urgence global des agents IA (F6) : immédiat, borné, rapport explicite ; la reprise exige une confirmation explicite du propriétaire.
+      'GET /api/comm/emergency-status': () => orch.emergencyStatus(),
+      'POST /api/comm/emergency-stop': (d) => orch.emergencyStop({ reason: typeof d?.reason === 'string' && d.reason.trim() ? d.reason.trim() : undefined }),
+      'POST /api/comm/emergency-resume': (d) => orch.resume({ confirm: d?.confirm, acknowledgeResidual: d?.acknowledgeResidual })
     });
     paramRoutes.push(
       ['GET', /^\/api\/comm\/threads\/([^/]+)$/, (m) => comm.thread(id(m))],
@@ -296,6 +300,8 @@ export function createApp({ studio, publicDir, skills, browserManager, browserAu
   // La consigne système = fiche + consignes de l'utilisateur pour cet agent ; les options de claude (aucun outil) ne changent jamais.
   async function stream(res, lock, busy, profile, agentId, kind, missionId, prompt, save) {
     if (replying.has(lock)) fail(409, busy);
+    if (orch?.halted) fail(423, 'Arrêt d’urgence actif : les agents sont à l’arrêt jusqu’à la reprise manuelle du propriétaire.');
+    const signal = orch?.signal;
     const engine = studio.engines?.resolve(agentId, missionId) ?? { provider: 'claude', model: profile.model };
     const unavailable = engineReason(engine); if (unavailable) fail(409, unavailable);
     replying.add(lock);
@@ -303,7 +309,8 @@ export function createApp({ studio, publicDir, skills, browserManager, browserAu
     const line = (data) => { if (!res.writableEnded) res.write(JSON.stringify(data) + '\n'); };
     const seen = observeTools(), run = openRun(agentId, kind, engine);
     try {
-      const text = await runClaude({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId), { fictive: studio.comm.scenario === 'fictive' }), prompt, onText: (t) => line({ type: 'text', text: t }), onEvent: seen.feed });
+      const text = await runClaude({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId), { fictive: studio.comm.scenario === 'fictive' }), prompt, onText: (t) => line({ type: 'text', text: t }), onEvent: seen.feed, ...(signal ? { signal } : {}) });
+      if (signal?.aborted) throw new Error('Arrêt d’urgence : la réponse tardive est écartée.'); // rien n'est enregistré après l'ordre d'arrêt
       closeRun(run, seen.state);
       const check = checkModel(engine.model, seen.state.models);
       line({ type: 'done', message: save(text), ...(check.status === 'mismatch' ? { warning: mismatchText(check) } : {}) });
@@ -430,7 +437,7 @@ export function createApp({ studio, publicDir, skills, browserManager, browserAu
       }
       if (browserManager && browserAuth && url.pathname.startsWith('/api/browser/')) {
         browserAccess ??= createBrowserAccess({ engine: browserManager, ...browserAuth,
-          origin: browserAuth.origin ?? 'http://127.0.0.1:' + server.address().port });
+          origin: browserAuth.origin ?? 'http://127.0.0.1:' + server.address().port, onHalt: () => orch?.emergencyStop({ reason: 'Arrêt global du navigateur' }) });
       }
       if (browserAccess && url.pathname.startsWith('/api/browser/auth/')) {
         assertLocalRequest(req);

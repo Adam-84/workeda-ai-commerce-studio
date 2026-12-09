@@ -7,7 +7,7 @@ const read = new Set(['status', 'tabs', 'screenshot', 'metrics']);
 const control = new Set(['take', 'release', 'pause', 'resume', 'navigate', 'newTab', 'closeTab', 'pointer', 'type', 'click', 'fill', 'scroll']);
 const rights = new Set(['view', 'control', 'stop']);
 
-export function createBrowserAccess({ passwordHash, origin, engine, now = Date.now, sessionTtlMs }) {
+export function createBrowserAccess({ passwordHash, origin, engine, now = Date.now, sessionTtlMs, onHalt = null }) {
   const grants = new Map(), hashes = new Map(), ownerWatches = new Map();
   function endOwner(id) {
     const current = ownerWatches.get(id);
@@ -101,7 +101,8 @@ export function createBrowserAccess({ passwordHash, origin, engine, now = Date.n
     if (route === 'session') return engine.request(data);
     if (route === 'halt') {
       for (const id of grants.keys()) revoke(id);
-      return engine.close().then(() => ({ halted: true }));
+      // Arrêt global : les agents Archipel (processus Claude, serveurs MCP, baux) sont d'abord arrêtés, puis le moteur est fermé.
+      return Promise.resolve(onHalt?.()).catch(() => {}).then(() => engine.close()).then(() => ({ halted: true }));
     }
     if (route === 'revoke') {
       revoke(data?.id);

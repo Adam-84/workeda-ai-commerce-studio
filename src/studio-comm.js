@@ -926,6 +926,6 @@ export function createCommStore(db, { scenario = null, fictiveBrowser = false, e
     visibleMessages, quotaExceeded: () => Boolean(dayReason()), limits, setLimits, setRootRunCap, scenario,
     createTask, task, listTasks, setTaskState, approveTask, cancelTask, retryTask, adoptTask, setTaskEngine, setBudget, spentOf, budgetExceeded, verifyTask, expireDue, claimNext, recordResult, resultOf, results, recover,
     notifications, markSeen: () => { setMeta('seen_at', now()); return { seenAt: meta('seen_at') }; }, exchanges,
-    importJournal, check, flushOutbox
+    importJournal, check, flushOutbox, getMeta: meta, setMeta
   };
 }
