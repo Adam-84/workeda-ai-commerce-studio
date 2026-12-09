@@ -110,7 +110,7 @@ Réserves : mémoire = *working set* Windows (pages partagées comptées plusieu
 
 | # | Jalon | Livrable | Sans Internet ? | Sans appel IA ? |
 | --- | --- | --- | --- | --- |
-| 14.1 | Module de décision SSRF/DNS/IP (pur, testé) | `src/egress-policy.js` + table d'au moins 60 adresses hostiles | oui | oui |
+| 14.1 | Module de décision SSRF/DNS/IP (pur, testé) | `src/egress-policy.js` + table d'au moins 60 adresses hostiles. **Livré le 9 décembre 2026** (niveau L1 du protocole `docs/PROTOCOLE-EVASION-RESEAU.md` ; 220 cas adverses ; rapport `docs/RAPPORT-PHASE-14-1.md`) ; **non branché** : aucun effet à l'exécution tant que le proxy de 14.2 n'existe pas | oui | oui |
 | 14.2 | Proxy de sortie local + serveur factice | `src/egress-proxy.js`, tests contre `127.0.0.1`/`::1`/sous-réseau Docker | oui | oui |
 | 14.3 | Réseau Docker `internal` + pare-feu du conteneur navigateur, preuve par journal du pare-feu | `deploy/*.yaml`, test d'évasion | oui (réseaux locaux Docker) | oui |
 | 14.4 | Plafonds de trafic, blocage des types de ressources, affichage Browser Center | code + tests | oui | oui |
@@ -215,3 +215,14 @@ La PR n° 25 est fusionnée dans `main` (commit `640cebd`). La navigation reste 
 | C4 | **Démontrer le confinement dans le conteneur Linux de production** (mêmes limites, utilisateur, seccomp/AppArmor, `init`) | Rapport de qualification, voir P4 | 14.3 et 14.5 |
 
 **Plan d'exécution de la 14.1** : (1) documenter cette validation ; (2) rédiger le protocole de preuve d'évasion (`docs/PROTOCOLE-EVASION-RESEAU.md`) **avant toute implémentation** ; (3) écrire d'abord les cas adverses (au moins 60) ; (4) développer `src/egress-policy.js` (décision SSRF, DNS, IP, sans réseau) ; (5) régression complète. Rapport : `docs/RAPPORT-PHASE-14-1.md`.
+
+### 11 bis. État du jalon 14.1 (module de décision SSRF, DNS et IP)
+
+**Livré, non branché.** `src/egress-policy.js` décide (liste blanche exacte, syntaxe fermée, adresses non publiques, résolution épinglée par session, redirections revalidées, porte de sécurité C3) mais n'ouvre aucune connexion et n'est appelé par aucun code d'exécution. Preuve : niveau L1 seulement. **Le niveau L2 (proxy réel), L3 (pare-feu du conteneur) et L4 (conteneur de production) restent à faire** ; tant qu'ils ne sont pas prouvés, la sécurité réseau reste « aucun réseau du tout ».
+
+| Condition | État après 14.1 |
+| --- | --- |
+| C1 fenêtre d'identification des processus | **non commencée** |
+| C2 enregistrement sans échec silencieux (Chromium, proxy) | **non commencée** |
+| C3 sortie bloquée si la récupération est incertaine | **fonction `egressGate` livrée et testée** ; à brancher sur le proxy en 14.2 |
+| C4 confinement du conteneur de production | **non commencée** (14.3, 14.5, P4) |
