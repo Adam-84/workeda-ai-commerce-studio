@@ -1,0 +1,177 @@
+# Intégration continue d'Archipel (revue de la PR n° 25). Premier passage Linux à analyser avant de la rendre obligatoire.
+# Principes :
+#   - dépôt public : les exécuteurs standard (ubuntu-latest) sont gratuits et sans plafond de minutes ; aucun exécuteur « large » ni auto-hébergé ;
+#   - aucune clé, aucun secret : permissions en lecture seule, aucun « secrets.* » utilisé, les PR de forks tournent sans secret de toute façon ;
+#   - aucun appel réel à un modèle : le binaire « claude » est remplacé par un leurre qui échoue et journalise tout appel ; le job échoue si le journal n'est pas vide ;
+#   - actions tierces épinglées par empreinte de commit (mêmes empreintes que .github/workflows/codex-watch.yml).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Plancher anti-régression silencieuse : un nombre de tests inférieur (suite tronquée, fichier ignoré) fait échouer la CI. À relever quand la suite grandit.
+  # Ignorés attendus sous Linux : 29 tests Chromium (sans E2E) + 2 tests DPAPI réservés à Windows. À CALIBRER au premier passage réel.
+  MIN_TESTS: '799'      # suite complète (Chromium non installé : 29 tests ignorés + 2 tests Windows)
+  MIN_TESTS_E2E: '55'   # les 9 fichiers qui pilotent Chromium (ARCHIPEL_BROWSER_E2E=1), tous attendus réussis
+  NODE_ENV: test
+
+jobs:
+  node-tests:
+    name: Tests Node.js (sans Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Installer les dépendances (reproductible)
+        run: npm ci --ignore-scripts
+      - name: Interdire tout appel réel à un modèle (leurre « claude »)
+        run: |
+          mkdir -p "$RUNNER_TEMP/decoy"
+          printf '#!/bin/sh\necho "APPEL claude : $*" >> "$RUNNER_TEMP/claude-calls.log"\necho "appel réel à claude interdit en CI" >&2\nexit 97\n' > "$RUNNER_TEMP/decoy/claude"
+          chmod +x "$RUNNER_TEMP/decoy/claude"
+          echo "$RUNNER_TEMP/decoy" >> "$GITHUB_PATH"
+          : > "$RUNNER_TEMP/claude-calls.log"
+      - name: Contrôles statiques du dépôt
+        run: |
+          # Aucun secret ni chemin d'utilisateur Windows dans les fichiers suivis (les données de test fictives sont autorisées : sk-ARCHIPEL-CANARY, cartes 4111…).
+          if git grep -nIE 'sk-ant-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Za-z]:\\Users\\[A-Za-z0-9._-]+' -- . ':(exclude)test' ':(exclude)package-lock.json'; then
+            echo "::error::motif de secret ou de chemin personnel trouvé"; exit 1; fi
+          # Skills et mémoire : cohérence des fichiers générés.
+          npm run skills:check
+          npm run memory:check
+          # Aucun workflow ne doit référencer de secret ni lancer un modèle.
+          if grep -rEn --exclude=ci.yml 'secrets\.|ANTHROPIC_|claude -p|codex exec' .github/workflows; then echo "::error::un workflow utilise un secret ou un modèle"; exit 1; fi
+      - name: Tests Node.js
+        id: tests
+        run: |
+          set +e
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+                      --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/junit-node.xml"
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      - name: Résumé et seuils
+        if: always()
+        run: node .github/scripts/ci-summary.mjs "$RUNNER_TEMP/junit-node.xml" "Node.js (sans Chromium)" --min-tests "$MIN_TESTS" --expect-skipped-max 31 --code "${{ steps.tests.outputs.code }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Vérifier qu'aucun modèle n'a été appelé
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/claude-calls.log" ]; then echo "::error::appel(s) à claude détecté(s) :"; cat "$RUNNER_TEMP/claude-calls.log"; exit 1; fi
+          echo "Aucun appel à claude."
+      - name: Échec si les tests ont échoué
+        if: steps.tests.outputs.code != '0'
+        run: exit 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: junit-node
+          path: ${{ runner.temp }}/junit-node.xml
+          retention-days: 14
+
+  chromium-e2e:
+    name: Tests Chromium réels (E2E, pages fictives)
+    needs: node-tests   # inutile de lancer Chromium si les contrôles de base échouent
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Installer Chromium (Playwright, version du verrou)
+        run: npx playwright install --with-deps chromium
+      - name: Autoriser les espaces de noms utilisateur (bac à sable Chromium sur Ubuntu 24.04)
+        # Le moteur lance Chromium avec chromiumSandbox: true. Sur ubuntu-24.04, AppArmor interdit par défaut les espaces de noms utilisateur non privilégiés.
+        # Réglage de l'exécuteur jetable seulement. À VALIDER au premier passage (non éprouvé ici : essais faits sous Windows).
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Interdire tout appel réel à un modèle (leurre « claude »)
+        run: |
+          mkdir -p "$RUNNER_TEMP/decoy"
+          printf '#!/bin/sh\necho "APPEL claude : $*" >> "$RUNNER_TEMP/claude-calls.log"\nexit 97\n' > "$RUNNER_TEMP/decoy/claude"
+          chmod +x "$RUNNER_TEMP/decoy/claude"
+          echo "$RUNNER_TEMP/decoy" >> "$GITHUB_PATH"
+          : > "$RUNNER_TEMP/claude-calls.log"
+      - name: Tests Chromium (uniquement les fichiers concernés, le reste est couvert par le job précédent)
+        id: tests
+        env:
+          ARCHIPEL_BROWSER_E2E: '1'
+        run: |
+          set +e
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+                      --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/junit-e2e.xml" \n                      test/browser-access.test.js test/browser-accounts.test.js test/browser-bridge-e2e.test.js test/browser-chain-e2e.test.js \n                      test/browser-engine.test.js test/browser-liveview.test.js test/browser-pool-bridge.test.js test/browser-pool.test.js test/browser-workflows.test.js
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      - name: Résumé et seuils (aucun test ignoré toléré)
+        if: always()
+        run: node .github/scripts/ci-summary.mjs "$RUNNER_TEMP/junit-e2e.xml" "Chromium réel (E2E)" --min-tests "$MIN_TESTS_E2E" --expect-skipped-max 0 --code "${{ steps.tests.outputs.code }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Vérifier qu'aucun modèle n'a été appelé
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/claude-calls.log" ]; then echo "::error::appel(s) à claude détecté(s) :"; cat "$RUNNER_TEMP/claude-calls.log"; exit 1; fi
+      - name: Échec si les tests ont échoué
+        if: steps.tests.outputs.code != '0'
+        run: exit 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: junit-e2e
+          path: ${{ runner.temp }}/junit-e2e.xml
+          retention-days: 14
+
+  docker-static:
+    name: Contrôles statiques Docker (sans lancer de conteneur)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: "Contrôles statiques existants du dépôt (56 contrôles : image, compose, .dockerignore, secrets)"
+        run: node tools/docker-static-check.mjs
+      - name: Sources des COPY présentes (y compris le Dockerfile du bac à sable), profil seccomp lisible
+        run: node .github/scripts/docker-static.mjs
+      - name: Syntaxe des fichiers compose
+        env:
+          ARCHIPEL_CHROMIUM_SECCOMP: ${{ github.workspace }}/deploy/chromium-seccomp.json
+          ARCHIPEL_PASSWORD_HASH_HOST_FILE: ${{ github.workspace }}/package.json   # valeur factice : seul le format est vérifié
+        run: |
+          docker compose -f deploy/compose.yaml config --quiet
+          docker compose -f deploy/browser-sandbox.compose.yaml config --quiet
+      - name: Analyse des Dockerfile (BuildKit --check, sans construire l'image)
+        run: |
+          docker build --check -f Dockerfile .
+          docker build --check -f deploy/browser-sandbox.Dockerfile .
+      - name: Garde-fous du bac à sable (réseau coupé, système en lecture seule, capacités retirées)
+        run: |
+          docker compose -f deploy/browser-sandbox.compose.yaml config --format json > "$RUNNER_TEMP/sandbox.json"
+          node -e "
+            const c=JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP+'/sandbox.json','utf8')).services.browser;
+            const bad=[];
+            if(c.network_mode!=='none')bad.push('network_mode');
+            if(c.read_only!==true)bad.push('read_only');
+            if(!(c.cap_drop||[]).includes('ALL'))bad.push('cap_drop');
+            if(!(c.security_opt||[]).some(x=>/no-new-privileges/.test(x)))bad.push('no-new-privileges');
+            if(!c.pids_limit||!c.mem_limit)bad.push('limites');
+            if(bad.length){console.error('garde-fous manquants :',bad.join(', '));process.exit(1)}
+            console.log('garde-fous du bac à sable : ok');"
