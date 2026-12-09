@@ -1,0 +1,77 @@
+{
+  "outil": "tools/runner-isolation-probe.mjs",
+  "date": "2026-12-09",
+  "appelsModele": 0,
+  "cout": "0 $",
+  "note": "CLI 2.1.334 pointée vers un faux serveur local (clé factice) ; configuration factice avec canaris. « TEMOIN » = sans CLAUDE_CODE_DISABLE_CLAUDE_MDS / CLAUDE_CODE_DISABLE_AUTO_MEMORY.",
+  "scenarios": {
+    "sans MCP (--safe-mode) | ISOLE (Archipel)": {
+      "requeteCapturee": true,
+      "canarisTransmis": [],
+      "hookExecute": false,
+      "outils": [],
+      "contientSkillOuMemoire": false,
+      "autresUrls": [
+        "/api/hello"
+      ]
+    },
+    "sans MCP (--safe-mode) | TEMOIN (sans les deux coupures)": {
+      "requeteCapturee": true,
+      "canarisTransmis": [],
+      "hookExecute": false,
+      "outils": [],
+      "contientSkillOuMemoire": false,
+      "autresUrls": [
+        "/api/hello"
+      ]
+    },
+    "avec pont MCP | ISOLE (Archipel)": {
+      "requeteCapturee": true,
+      "canarisTransmis": [],
+      "hookExecute": false,
+      "outils": [
+        "mcp__archipel-browser__browser_back",
+        "mcp__archipel-browser__browser_click",
+        "mcp__archipel-browser__browser_close",
+        "mcp__archipel-browser__browser_navigate",
+        "mcp__archipel-browser__browser_observe",
+        "mcp__archipel-browser__browser_open",
+        "mcp__archipel-browser__browser_scroll",
+        "mcp__archipel-browser__browser_switch_tab",
+        "mcp__archipel-browser__browser_tabs",
+        "mcp__archipel-browser__browser_type",
+        "DeferredToolPlaceholder",
+        "mcp__archipel-browser__browser_wait"
+      ],
+      "contientSkillOuMemoire": false,
+      "autresUrls": [
+        "/api/hello"
+      ]
+    },
+    "avec pont MCP | TEMOIN (sans les deux coupures)": {
+      "requeteCapturee": true,
+      "canarisTransmis": [
+        "mémoire automatique"
+      ],
+      "hookExecute": false,
+      "outils": [
+        "mcp__archipel-browser__browser_back",
+        "mcp__archipel-browser__browser_click",
+        "mcp__archipel-browser__browser_close",
+        "mcp__archipel-browser__browser_navigate",
+        "mcp__archipel-browser__browser_observe",
+        "mcp__archipel-browser__browser_open",
+        "mcp__archipel-browser__browser_scroll",
+        "mcp__archipel-browser__browser_switch_tab",
+        "mcp__archipel-browser__browser_tabs",
+        "mcp__archipel-browser__browser_type",
+        "DeferredToolPlaceholder",
+        "mcp__archipel-browser__browser_wait"
+      ],
+      "contientSkillOuMemoire": true,
+      "autresUrls": [
+        "/api/hello"
+      ]
+    }
+  }
+}

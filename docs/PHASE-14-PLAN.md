@@ -126,3 +126,20 @@ Ordre : 14.1 → 14.2 → 14.3 → 14.4 puis 14.5, avant tout accès Internet r�
 3. Conditions d'utilisation des sites visités : à vérifier un par un avant toute liste blanche.
 4. Compte Claude sur serveur : voir 2.
 5. Test Chromium intermittent et croissance du tas Node : voir le rapport 13.8 ter (test : cause établie et corrigée) ; ni l'un ni l'autre ne bloque 14.1 à 14.4.
+
+## 7. Prérequis et corrections issus de la revue de la PR n° 25 (9 décembre 2026)
+
+**Prérequis avant le jalon 14.1** (aucun n'est une autorisation d'implémenter) :
+
+1. **CI verte sur Linux** : acquise pour le code actuel (premier passage `ci`, 799 tests, Chromium réel 55/55). Elle devra rester verte et couvrir chaque jalon.
+2. **Preuve d'évasion** rédigée avant tout code réseau (SSRF après résolution DNS, IPv6, redirections, rebinding DNS, ports non standard), exécutée en CI sur Linux dans le conteneur, et arrêt du jalon en cas d'échec.
+3. **Décision sur les runners IA** : le processus `claude` doit joindre l'API d'Anthropic, ce que le schéma des réseaux ne prévoit pas encore (voir correction 3).
+4. **Mesures sur la cible** (Linux, 2 vCPU, 4 Go), pas sur le poste Windows : voir correction 5.
+
+**Corrections du plan** :
+
+1. **`--safe-mode`** : corrigé en 2. Les exécutions navigateur n'utilisent **pas** `--safe-mode` (il désactive MCP) ; leur isolation repose sur `--setting-sources ""`, `--strict-mcp-config`, `--tools ""`, `--allowedTools` limité aux 11 outils, les deux variables `CLAUDE_CODE_DISABLE_CLAUDE_MDS` / `_AUTO_MEMORY` imposées et un dossier de travail vide. Sonde hors ligne et canari réel : `docs/essais/runner-*-2026-12-09.json`.
+2. **Limite d'un proxy HTTPS** : un proxy qui reçoit `CONNECT hôte:443` ne voit ni méthode, ni chemin, ni type de ressource, ni redirection. Il impose donc **par hôte** : liste blanche, IP publique après résolution, octets, durée, nombre de connexions. Les règles « GET seul », taille par document et types de ressources ne sont imposées que **par le moteur** (défense en profondeur, jamais seule couche) ; déchiffrer le TLS avec une autorité maison est écarté. La preuve d'évasion doit le dire.
+3. **Sortie des runners** : prévoir une seconde liste blanche à un seul domaine (l'API d'Anthropic) ou une sortie dédiée, distincte de celle de Chromium ; décider de la télémétrie et des mises à jour de la CLI.
+4. **Dimensionnement** : les chiffres du §3 sont des **bornes hautes mesurées sous Windows**. À mesurer sous Linux : mémoire et CPU du processus `claude` par exécution, démarrages Chromium sérialisés sur 2 vCPU, alignement du bac à sable (`pids_limit` 384, `mem_limit` 1,5 Go) avec le budget de 2,3 Go. La base des comptes est en `journal_mode=DELETE` : le plan ne doit pas parler de WAL tant que ce n'est pas décidé.
+5. **Bac à sable Chromium sous Ubuntu 24.04** : la CI désactive `kernel.apparmor_restrict_unprivileged_userns` sur l'exécuteur jetable pour que `chromiumSandbox: true` fonctionne. Cette nécessité n'a pas été mesurée (le test sans ce réglage reste à faire) ; en production, un profil AppArmor ou seccomp dédié doit remplacer ce réglage global.
