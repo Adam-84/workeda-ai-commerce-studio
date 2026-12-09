@@ -9,7 +9,7 @@ Rapport du 9 décembre 2026. Branche `phase-14/navigation-reelle`, après la val
 | Qu'est-ce qui est livré ? | `src/egress-policy.js` : un module **pur** qui décide si une destination est autorisée (il n'ouvre aucune connexion). Le protocole de preuve `docs/PROTOCOLE-EVASION-RESEAU.md`, écrit **avant** le code. 12 tests, **220 cas adverses** exécutés (plancher du propriétaire : 60 ; plancher du protocole : 121). |
 | Est-ce utilisé à l'exécution ? | **Non.** Aucun code d'exécution ne l'appelle : la sécurité réseau reste « aucun réseau du tout » (proxy mort, aucune résolution). Le module sera branché au proxy en 14.2. |
 | Qu'est-ce qui est prouvé ? | Le niveau **L1** : la logique de décision, sans réseau. Pas L2 (proxy réel), L3 (pare-feu du conteneur), L4 (conteneur de production). |
-| Régression | Suite complète 850/850 sous Windows avec Chromium (838 avant + 12). Voir section 6. |
+| Régression | Suite complète 850/850 sous Windows avec Chromium (838 avant + 12) ; CI Linux verte. Voir section 6. |
 | Conditions obligatoires | C3 (porte de sécurité) : **fonction livrée et testée**, à brancher en 14.2. C1, C2, C4 : **non commencées**. |
 
 ## 2. Ce que le module décide
@@ -83,7 +83,7 @@ J'ai injecté **21 défauts** dans le module, un à la fois (IPv4 mappée accept
 | 14 tests d'arrêt d'urgence et 25 tests P1 | inchangés, verts |
 | Contrôles statiques Docker | 56/56 ; `docker-static.mjs` : 2 Dockerfile, profil seccomp valide |
 | Scan de secrets et données personnelles | 0 problème (les littéraux « identifiants dans l'URL » sont construits à l'exécution) |
-| CI Linux | **non exécutée** pour ce jalon : aucun push sans votre validation. Plancher `MIN_TESTS` relevé à 850 |
+| CI Linux (lancement manuel sur la branche, https://github.com/Adam-84/workeda-ai-commerce-studio/actions/runs/48320217482) | **verte** : Node 850 tests, 818 réussis, 32 ignorés attendus, 0 échec ; Chromium réel 56/56 ; Docker statique OK. Plancher `MIN_TESTS` relevé à 850 |
 
 ## 7. Limites et risques (à lire avant 14.2)
 1. **Niveau L1 seulement.** Un module correct ne prouve pas que le proxy l'appelle bien, ni que la connexion utilise l'adresse épinglée. C'est l'objet de 14.2 (le proxy **doit** se connecter par adresse et présenter le nom autorisé en SNI) et de 14.3 (le pare-feu du conteneur est la couche indépendante).
