@@ -346,3 +346,17 @@ writeFileSync(${JSON.stringify(pidFile)}, String(kid.pid)); setInterval(() => {}
     rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 });
+
+test('F6 — l’arrêt global du Browser Center arrête d’abord les agents, puis ferme le moteur (même si l’arrêt des agents échoue)', async () => {
+  const { createBrowserAccess } = await import('../src/browser-access.js');
+  const { hashPassword } = await import('../src/cloud-auth.js');
+  for (const failing of [false, true]) {
+    const order = [];
+    const engine = { close: async () => { order.push('moteur'); }, revokePrincipal() {}, overview: () => ({ sessions: [] }) };
+    const access = createBrowserAccess({ passwordHash: await hashPassword('Mot de passe fictif dédié à la recette'), origin: 'http://127.0.0.1:1', engine, onHalt: async () => { order.push('agents'); if (failing) throw new Error('arrêt des agents indisponible'); } });
+    const result = await access.dispatch({ owner: true, check() {} }, 'halt', {});
+    assert.deepEqual(result, { halted: true });
+    assert.deepEqual(order, ['agents', 'moteur'], failing ? 'le moteur est fermé même si l’arrêt des agents échoue' : 'agents puis moteur');
+    access.close();
+  }
+});
