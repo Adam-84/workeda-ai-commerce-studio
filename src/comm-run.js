@@ -4,7 +4,7 @@
 //   - un agent ne contacte personne directement : il demande, le Studio contrôle (droits de sa fiche, profondeur, doublons, quotas) ;
 //   - tout ce qui vient d'un autre agent, d'un message ou du web est cadré comme donnée non fiable ;
 //   - un résultat n'est « vérifié » que si le Studio le constate (outils réellement appelés), jamais sur parole.
-import { runClaude as realClaude, fichePrompt, systemPrompt } from './claude-reply.js';
+import { runClaude as realClaude, fichePrompt, instructionsPrompt, systemPrompt } from './claude-reply.js';
 import { scrubContacts } from './catalog-privacy.js';
 import { checkModel, mismatchText, signalReason } from './engines.js';
 import { catalogPrompt } from './shop-readonly.js';
@@ -77,7 +77,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     const peers = canDelegate ? roster().filter((a) => a.id !== task.assigneeId && mayDelegate(profile, a.slug)) : [];
     return {
       web, included, provided: [...(withCatalog ? (catalog?.sourceUrls ?? []) : []), ...(ints?.provided ?? [])],
-      system: taskSystemPrompt(fichePrompt(profile), { name: me.name, role: me.role, department: me.department, web: web.length > 0, canDelegate, catalog: withCatalog, integrations: wantsInts }),
+      system: taskSystemPrompt(fichePrompt(profile, { fictive }) + (web.length ? '' : `\n\n${instructionsPrompt(studio.getInstructions(task.assigneeId))}`), { name: me.name, role: me.role, department: me.department, web: web.length > 0, canDelegate, catalog: withCatalog, integrations: wantsInts }),
       // Nettoyer les textes libres séparément : seuls les blocs réellement projetés conservent leurs identifiants typés.
       prompt: scrubContacts(taskPrompt({ task, requester, deps: depsSafe, thread: recentSafe, memoryText, catalogText: withCatalog ? catalogPrompt(catalog) : '', integrationsText: '', roster: peers, web: web.length > 0, canDelegate, mission })) + (ints?.text || intsNote ? `\n\n${ints?.text || intsNote}` : '')
     };
@@ -255,7 +255,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
       try {
         const memoryText = scrubContacts(memoryFor(participants(t), { missionId: t.missionId, query: msgsSafe.slice(-3).map((m) => m.body).join(' ') }));
         const prompt = replyPrompt({ agentName: a.name, title: privateMission(t.missionId) ? 'Sous-mission issue des intégrations' : t.title, memoryText, thread: msgsSafe.map((m) => ({ sender: m.senderType === 'user' ? 'user' : 'agent', who: m.senderAgentId ? comm.nameOf(m.senderAgentId) : 'Propriétaire', at: m.createdAt, body: m.body })) });
-        const text = await runner({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId)), prompt: scrubContacts(prompt), tools: [], onEvent: seen.feed, timeoutMs: LIMITS.plainTimeoutMs });
+        const text = await runner({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId), { fictive }), prompt: scrubContacts(prompt), tools: [], onEvent: seen.feed, timeoutMs: LIMITS.plainTimeoutMs });
         const ended = comm.endRun(run.id, { state: 'done', costUsd: seen.state.cost, usage: seen.state.usage, models: seen.state.models, quota: seen.state.quota });
         comm.postMessage(threadId, { kind: 'message', body: short(String(text).trim(), LIMITS.body), replyTo: msgs.at(-1)?.id ?? null }, { type: 'agent', agentId, runId: ended.id });
         const check = checkModel(engine.model, seen.state.models);

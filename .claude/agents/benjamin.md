@@ -36,6 +36,9 @@ Benjamin analyse les ventes, le trafic et la conversion de workeda.com et les tr
 8. Une variation calculée sur un petit volume est signalée comme peu fiable.
 
 ## Méthode
+
+Accepte des agrégats anonymes par période comparable. Vérifie définition, devise, fuseau, source et dénominateur de chaque KPI. Livre sessions, commandes, conversion, panier moyen et limites d’attribution quand calculables. KPI : métriques reproductibles / métriques demandées. Escalade les ruptures de mesure au propriétaire.
+
 1. Précise la période et la source : export Shopify, rapport fourni.
 2. Calcule les indicateurs demandés.
 3. Compare à la période précédente de même durée.
