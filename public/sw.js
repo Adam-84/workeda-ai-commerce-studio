@@ -1,7 +1,8 @@
 // public/sw.js — page de repli hors connexion et installation. Rien de privé n'est jamais mis en cache :
 // seuls les fichiers publics ci-dessous le sont ; l'API, la connexion et l'application passent toujours par le réseau.
-// Changer VERSION à chaque modification d'un de ces fichiers.
-const VERSION = 'archipel-public-v1';
+// VERSION se termine par l'empreinte des fichiers de FILES : le test test/pwa-install.test.js échoue (et donne la nouvelle valeur)
+// tant qu'un fichier mis en cache a changé sans que VERSION le suive, donc l'ancien cache est toujours remplacé.
+const VERSION = 'archipel-public-v1-400d330f92';
 const FILES = ['/offline.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png', '/icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(FILES))));

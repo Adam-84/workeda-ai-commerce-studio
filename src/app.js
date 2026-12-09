@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { createBrowserAccess } from './browser-access.js';
 import { readFile } from 'node:fs/promises';
 import { existsSync, statSync, realpathSync } from 'node:fs';
 import { join, extname, resolve, sep } from 'node:path';
@@ -25,7 +26,8 @@ const send = (res, status, payload) => { res.writeHead(status, { 'content-type':
 const MAX_BODY = 1e6;
 const body = async (req) => {
   const chunks = []; let bytes = 0;
-  const limit = req.url?.split('?')[0] === '/api/integrations/manual_import/preview' ? 4_000_000 : MAX_BODY;
+  const path = req.url?.split('?')[0];
+  const limit = path?.startsWith('/api/browser/') ? 8192 : path === '/api/integrations/manual_import/preview' ? 4_000_000 : MAX_BODY;
   for await (const chunk of req) { bytes += chunk.length; if (bytes > limit) throw Object.assign(new Error('Corps de requête trop volumineux.'), { status: 413 }); chunks.push(chunk); }
   if (!bytes) return {};
   try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); } catch { throw Object.assign(new Error('Corps JSON invalide.'), { status: 400 }); }
@@ -60,8 +62,9 @@ function assertLocalRequest(req, { checkOrigin = true } = {}) {
   }
 }
 
-export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPresent, runClaude = realClaude, agentFiles: { profiles = [], warnings = [] } = {}, pumpEveryMs = 0, authorizeRequest = assertLocalRequest, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', signalVisible = () => true }) {
+export function createApp({ studio, publicDir, skills, browserManager, browserAuth, browserBridge, accountManager, detect: rawDetect = cliPresent, runClaude = realClaude, agentFiles: { profiles = [], warnings = [] } = {}, pumpEveryMs = 0, authorizeRequest = assertLocalRequest, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', signalVisible = () => true }) {
   const assertLocalWrite = authorizeRequest;
+  let browserAccess;
   // La détection lance un processus synchrone : on garde le résultat quelques secondes.
   const seen = new Map();
   const detect = (command) => {
@@ -186,6 +189,8 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
       'GET /api/comm/notifications': () => comm.notifications(),
       'GET /api/comm/activity': () => ({ ...orch.activity(), notifications: comm.notifications().length }),
       'GET /api/comm/usage': () => comm.usage(),
+      'GET /api/comm/limits': () => comm.limits(),
+      'POST /api/comm/limits': (d) => comm.setLimits(d ?? {}),
       'GET /api/comm/runs': (_, q) => comm.recentRuns(q.get('limit') ?? 50),
       // Échanges entre agents au format des anciens messages : les faisceaux de la carte les reconnaissent tels quels.
       'GET /api/comm/exchanges': (_, q) => comm.exchanges(q.get('limit') ?? 200),
@@ -194,7 +199,11 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
       'POST /api/comm/delegations': (d) => { const r = comm.createTask(delegationInput(d), { type: 'user' }); orch.pump(); return r; },
       'POST /api/comm/notifications/seen': () => comm.markSeen(),
       'POST /api/comm/import': () => comm.importJournal(),
-      'POST /api/comm/pump': () => { orch.pump(); return orch.activity(); }
+      'POST /api/comm/pump': () => { orch.pump(); return orch.activity(); },
+      // Arrêt d'urgence global des agents IA (F6) : immédiat, borné, rapport explicite ; la reprise exige une confirmation explicite du propriétaire.
+      'GET /api/comm/emergency-status': () => orch.emergencyStatus(),
+      'POST /api/comm/emergency-stop': (d) => orch.emergencyStop({ reason: typeof d?.reason === 'string' && d.reason.trim() ? d.reason.trim() : undefined }),
+      'POST /api/comm/emergency-resume': (d) => orch.resume({ confirm: d?.confirm, acknowledgeResidual: d?.acknowledgeResidual })
     });
     paramRoutes.push(
       ['GET', /^\/api\/comm\/threads\/([^/]+)$/, (m) => comm.thread(id(m))],
@@ -203,10 +212,10 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
       ['POST', /^\/api\/comm\/threads\/([^/]+)\/messages$/, (m, d) => comm.postMessage(id(m), { kind: ['message', 'decision'].includes(d?.kind) ? d.kind : 'message', body: d?.body, refs: d?.refs }, { type: 'user' })],
       ['POST', /^\/api\/comm\/threads\/([^/]+)\/reply$/, (m, d) => orch.replyInThread(id(m), d?.agentId)],
       ['GET', /^\/api\/comm\/tasks\/([^/]+)$/, (m) => { const task = comm.task(id(m)); return { task, results: comm.results(task.id), dependsOn: task.dependsOn.map((t) => comm.task(t)), children: comm.listTasks({ rootTaskId: task.rootTaskId }).filter((t) => t.parentTaskId === task.id) }; }],
-      ['POST', /^\/api\/comm\/tasks\/([^/]+)\/(approve|cancel|retry|verify|adopt|budget|engine)$/, (m, d) => {
+      ['POST', /^\/api\/comm\/tasks\/([^/]+)\/(approve|cancel|retry|verify|adopt|budget|run-cap|engine)$/, (m, d) => {
         const action = m[2], tid = id(m);
         if (action === 'engine' && !(d && 'engine' in d)) fail(400, 'Moteur requis (null pour revenir au choix par défaut).');
-        const out = action === 'approve' ? comm.approveTask(tid) : action === 'cancel' ? comm.cancelTask(tid, typeof d?.reason === 'string' && d.reason.trim() ? d.reason.trim().slice(0, 200) : undefined) : action === 'retry' ? comm.retryTask(tid) : action === 'adopt' ? comm.adoptTask(tid) : action === 'budget' ? comm.setBudget(tid, d?.usd) : action === 'engine' ? comm.setTaskEngine(tid, d.engine) : comm.verifyTask(tid, typeof d?.note === 'string' ? d.note.slice(0, 300) : '');
+        const out = action === 'approve' ? comm.approveTask(tid) : action === 'cancel' ? comm.cancelTask(tid, typeof d?.reason === 'string' && d.reason.trim() ? d.reason.trim().slice(0, 200) : undefined) : action === 'retry' ? comm.retryTask(tid) : action === 'adopt' ? comm.adoptTask(tid) : action === 'budget' ? comm.setBudget(tid, d?.usd) : action === 'run-cap' ? comm.setRootRunCap(tid, d?.runs) : action === 'engine' ? comm.setTaskEngine(tid, d.engine) : comm.verifyTask(tid, typeof d?.note === 'string' ? d.note.slice(0, 300) : '');
         orch.pump();
         return out;
       }]
@@ -291,6 +300,8 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
   // La consigne système = fiche + consignes de l'utilisateur pour cet agent ; les options de claude (aucun outil) ne changent jamais.
   async function stream(res, lock, busy, profile, agentId, kind, missionId, prompt, save) {
     if (replying.has(lock)) fail(409, busy);
+    if (orch?.halted) fail(423, 'Arrêt d’urgence actif : les agents sont à l’arrêt jusqu’à la reprise manuelle du propriétaire.');
+    const signal = orch?.signal;
     const engine = studio.engines?.resolve(agentId, missionId) ?? { provider: 'claude', model: profile.model };
     const unavailable = engineReason(engine); if (unavailable) fail(409, unavailable);
     replying.add(lock);
@@ -298,7 +309,8 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
     const line = (data) => { if (!res.writableEnded) res.write(JSON.stringify(data) + '\n'); };
     const seen = observeTools(), run = openRun(agentId, kind, engine);
     try {
-      const text = await runClaude({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId)), prompt, onText: (t) => line({ type: 'text', text: t }), onEvent: seen.feed });
+      const text = await runClaude({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId), { fictive: studio.comm.scenario === 'fictive' }), prompt, onText: (t) => line({ type: 'text', text: t }), onEvent: seen.feed, ...(signal ? { signal } : {}) });
+      if (signal?.aborted) throw new Error('Arrêt d’urgence : la réponse tardive est écartée.'); // rien n'est enregistré après l'ordre d'arrêt
       closeRun(run, seen.state);
       const check = checkModel(engine.model, seen.state.models);
       line({ type: 'done', message: save(text), ...(check.status === 'mismatch' ? { warning: mismatchText(check) } : {}) });
@@ -384,7 +396,7 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
       ['POST', /^\/api\/automations\/([a-zA-Z0-9-]+)\/run$/, (m,d) => a.manual(m[1],d)]
     );
   }
-  if (comm) orch = createOrchestrator({ studio, profiles: () => profiles, runner: runClaude, memoryFor, pumpEveryMs, canRun, engineReason });
+  if (comm) orch = createOrchestrator({ studio, profiles: () => profiles, runner: runClaude, memoryFor, pumpEveryMs, canRun, engineReason, browserBridge, bridgeUrl: () => 'http://127.0.0.1:' + server.address().port });
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -412,6 +424,59 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
         res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'referrer-policy': 'no-referrer' });
         return res.end('<!doctype html><meta charset="utf-8"><title>Archipel</title><body style="font:16px system-ui;padding:2rem;background:#0b1626;color:#e8eef7"><p>' + esc(msg) + '</p></body>');
       }
+      // Pont agent : identité = jeton d'exécution (jamais le cookie du propriétaire), appelé par le serveur MCP local.
+      const agentCall = /^\/api\/browser\/agent\/(browser_[a-z_]{3,20})$/.exec(url.pathname);
+      if (browserBridge && agentCall && req.method === 'POST') {
+        assertLocalRequest(req);
+        res.setHeader('cache-control', 'no-store');
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) throw Object.assign(new Error('Corps JSON attendu.'), { status: 415 });
+        const token = req.headers['x-archipel-run-token'];
+        const input = await body(req);
+        const outcome = await browserBridge.call(typeof token === 'string' ? token : '', agentCall[1], input.arguments);
+        return send(res, 200, outcome);
+      }
+      if (browserManager && browserAuth && url.pathname.startsWith('/api/browser/')) {
+        browserAccess ??= createBrowserAccess({ engine: browserManager, ...browserAuth,
+          origin: browserAuth.origin ?? 'http://127.0.0.1:' + server.address().port, onHalt: () => orch?.emergencyStop({ reason: 'Arrêt global du navigateur' }) });
+      }
+      if (browserAccess && url.pathname.startsWith('/api/browser/auth/')) {
+        assertLocalRequest(req);
+        if (await browserAccess.auth.handle(req, res)) return;
+      }
+      if (accountManager && req.method === 'POST' && url.pathname === '/api/browser/accounts') {
+        assertLocalRequest(req);
+        res.setHeader('cache-control', 'no-store');
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
+          throw Object.assign(new Error('Le centre de comptes attend un corps JSON.'), { status: 415 });
+        }
+        try {
+          return send(res, 200, await accountManager.command(await body(req), req.headers['x-archipel-owner-key'], browserManager));
+        } catch (problem) {
+          const controlled = Number.isInteger(problem.status);
+          return send(res, controlled ? problem.status : 503, { error: controlled ? problem.message : 'Gestion des comptes indisponible.' });
+        }
+      }
+      if (browserManager && browserAccess && req.method === 'POST' && /^\/api\/browser\/(profiles|overview|session|command|frame|settings|resources|grant|revoke|halt)$/.test(url.pathname)) {
+        assertLocalRequest(req);
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
+          throw Object.assign(new Error('Le moteur attend un corps JSON.'), { status: 415 });
+        }
+        browserAccess.auth.headers(res);
+        const actor = browserAccess.identify(req);
+        const expire = () => res.destroy();
+        actor.signal.addEventListener('abort', expire, { once: true });
+        res.once('close', () => actor.signal.removeEventListener('abort', expire));
+        actor.lease = req.headers['x-archipel-browser-lease'];
+        const result = await browserAccess.dispatch(actor, url.pathname.split('/').at(-1), await body(req));
+        actor.check();
+        if (!res.destroyed && url.pathname === '/api/browser/frame') {
+          // Aperçu binaire : image brute (pas de Base64 dans du JSON), jamais mise en cache. 204 = « même image que celle déjà reçue ».
+          res.writeHead(result.frame ? 200 : 204, { 'cache-control': 'no-store', 'x-archipel-frame-key': result.key, 'x-content-type-options': 'nosniff', ...(result.frame ? { 'content-type': result.mime, 'content-length': result.frame.length } : {}) });
+          return res.end(result.frame ?? undefined);
+        }
+        if (!res.destroyed) return send(res, 200, result);
+        return;
+      }
       const hasBody = req.method === 'POST' || req.method === 'PUT';
       if (MEMORY_PATH.test(url.pathname) || COMM_PATH.test(url.pathname)) assertLocalWrite(req, { checkOrigin: req.method !== 'GET' });
       if (req.method === 'POST' && url.pathname === '/api/messages') assertLocalWrite(req); // enregistrement manuel d'un échange : jamais depuis une autre page web
@@ -420,17 +485,20 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
       if (skills && req.method !== 'GET' && SKILL_PATH.test(url.pathname)) assertLocalWrite(req);
       if (routes[key]) return send(res, 200, await routes[key](hasBody ? await body(req) : undefined, url.searchParams));
       for (const [method, re, fn] of paramRoutes) { const m = req.method === method && url.pathname.match(re); if (m) return send(res, 200, await fn(m, hasBody ? await body(req) : undefined, url.searchParams)); }
-      if (req.method !== 'GET') { req.resume(); return send(res, 404, { error: 'Introuvable' }); } // le corps d'une route inconnue est vidé : la connexion reste saine
+      // HEAD n'est admis que pour les fichiers publics (sondes de disponibilité) : jamais pour l'API.
+      const head = req.method === 'HEAD' && !url.pathname.startsWith('/api/');
+      if (req.method !== 'GET' && !head) { req.resume(); return send(res, 404, { error: 'Introuvable' }); } // le corps d'une route inconnue est vidé : la connexion reste saine
       const file = resolve(join(root, key === 'GET /' ? 'index.html' : decodeURIComponent(url.pathname)));
-      if (req.method !== 'GET' || !file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) return send(res, 404, { error: 'Introuvable' });
+      if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) return send(res, 404, { error: 'Introuvable' });
       const real = realpathSync(file); // un lien symbolique ou une jonction ne doit pas sortir de public/
       if (!real.startsWith(realRoot + sep)) return send(res, 404, { error: 'Introuvable' });
-      res.writeHead(200, { 'content-type': TYPES[extname(real).toLowerCase()] || 'application/octet-stream' });
-      res.end(await readFile(real));
-    } catch (error) { req.resume(); send(res, error.status ?? 400, { error: error.message }); } // corps non lu (refus avant lecture) : vidé
+      // Le script du Service Worker est toujours revalidé : une nouvelle version n'attend jamais le cache HTTP.
+      res.writeHead(200, { 'content-type': TYPES[extname(real).toLowerCase()] || 'application/octet-stream', ...(url.pathname === '/sw.js' ? { 'cache-control': 'no-cache' } : {}) });
+      res.end(head ? undefined : await readFile(real));
+    } catch (error) { req.resume(); if (!res.destroyed) send(res, error.status ?? 400, { error: error.message }); } // corps non lu (refus avant lecture) : vidé
   });
   server.orchestrator = orch; // server.js le démarre (reprise après arrêt, passage régulier) ; les tests le pilotent à la main
   server.automationRunner = automations ? createAutomationRunner({ studio, canRun }) : null;
-  server.on('close', () => { orch?.stop(); server.automationRunner?.stop(); });
+  server.on('close', () => { orch?.stop(); server.automationRunner?.stop(); browserAccess?.close(); void browserBridge?.halt().catch(() => {}); void Promise.resolve(browserManager?.close()).finally(() => accountManager?.close()).catch(() => {}); });
   return server;
 }

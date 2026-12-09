@@ -17,6 +17,7 @@ import {
 import { DEFAULT_PROVIDER, isModelId, isProviderId, checkModel, engineId, parseEngine } from './engines.js';
 import { findSecret } from './memory-core.js';
 import { INTEGRATION_IDS } from './integrations-core.js';
+import { assertScenarioTask } from './scenario-guard.js';
 
 export const COMM_MIGRATIONS = [{
   version: 1,
@@ -91,7 +92,7 @@ const cmpVersion = (a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.rev - b.rev
 const notFound = (what) => bad(`${what} introuvable.`, 404);
 const short = (s, n) => { s = scrubContacts(s); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
-export function createCommStore(db, { engines = null, journalDir = null, device = 'inconnu', memory = null, missions, emit = () => null, backup = () => null, clock = () => new Date().toISOString(), readOnly = false } = {}) {
+export function createCommStore(db, { scenario = null, fictiveBrowser = false, engines = null, journalDir = null, device = 'inconnu', memory = null, missions, emit = () => null, backup = () => null, clock = () => new Date().toISOString(), readOnly = false } = {}) {
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const run = (sql, ...a) => db.prepare(sql).run(...a);
@@ -380,14 +381,21 @@ export function createCommStore(db, { engines = null, journalDir = null, device 
   };
 
   // --- exécutions (traces d'exécutions réelles) -------------------------------------------------------------------------------------------
-  const startRun = ({ agentId, kind, taskId = null, threadId = null, model = null, provider = DEFAULT_PROVIDER, web = false }) => {
+  // Dernier garde-fou, dans la même transaction que l'insertion : quelle que soit la voie d'entrée, une exécution comptée ne démarre jamais
+  // au-delà du quota journalier ou du plafond de sa mission (les tâches déjà choisies mais pas encore démarrées comptent comme réservées).
+  const startRun = ({ agentId, kind, taskId = null, threadId = null, model = null, provider = DEFAULT_PROVIDER, web = false }) => tx(() => {
     // Un appel immédiat n'exigeait pas un agent actif : l'enregistrer n'ajoute aucune condition.
     if (!LOCAL_RUN_KINDS.includes(kind)) realAgent(agentId);
+    if (COUNTED_RUN_KINDS.includes(kind)) {
+      const rootId = taskId ? get('SELECT root_task_id AS r FROM comm_tasks WHERE id = ?', taskId)?.r : threadId ? get('SELECT t.id AS r FROM comm_tasks t WHERE t.root_task_id = t.id AND t.mission_id = (SELECT mission_id FROM comm_threads WHERE id = ?) LIMIT 1', threadId)?.r : null;
+      const why = dayReason(taskId ?? '') ?? rootReason(rootId, taskId ?? '');
+      if (why) throw bad(why.message, 429, { limit: why.limit });
+    }
     const id = randomUUID();
     run("INSERT INTO comm_runs (id, agent_id, kind, task_id, thread_id, model, provider, web, state, device, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)", id, agentId, kind, taskId, threadId, model, provider, Number(web), device, now());
     journal('run', id);
     return getRun(id);
-  };
+  });
   const mapRun = (r) => { const observedModels = parseJsonList(r.observed_models); return { id: r.id, agentId: r.agent_id, kind: r.kind, taskId: r.task_id, threadId: r.thread_id, model: r.model, provider: r.provider ?? null, observedModels, modelStatus: checkModel(r.model, observedModels).status, web: Boolean(r.web), state: r.state, error: r.error, costUsd: r.cost_usd, inputTokens: r.input_tokens, outputTokens: r.output_tokens, durationMs: r.duration_ms, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at }; };
   const getRun = (id) => { const r = get('SELECT * FROM comm_runs WHERE id = ?', id); return r ? mapRun(r) : null; };
   const endRun = (id, { state = 'done', error = null, costUsd = null, usage = null, models = [], quota = [] } = {}) => {
@@ -416,6 +424,44 @@ export function createCommStore(db, { engines = null, journalDir = null, device 
     return null;
   };
   // Les tâches bloquées parce qu'elles attendaient celle-ci repartent avec elle (récursif : consolidations en chaîne).
+  // --- plafonds d'exécutions : réglages du propriétaire (table de valeurs existante, aucune migration), toujours bornés ---------------
+  const intIn = (v, max, label) => { if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > max) throw bad(`${label} : un nombre entier de 1 à ${max} est attendu.`); return v; };
+  const metaInt = (key) => { const n = Number(meta(key)); return Number.isInteger(n) && n >= 1 ? n : null; };
+  const dailyLimit = () => Math.min(metaInt('limit.runsPerDay') ?? LIMITS.maxRunsPerDay, LIMITS.maxRunsPerDayCeiling);
+  const rootDefault = () => Math.min(metaInt('limit.runsPerRoot') ?? LIMITS.maxRunsPerRoot, LIMITS.maxRunsPerRootCeiling);
+  const rootCap = (rootId) => Math.min(metaInt(`limit.runsRoot:${rootId}`) ?? rootDefault(), LIMITS.maxRunsPerRootCeiling);
+  const COUNTED_IN = COUNTED_RUN_KINDS.map(() => '?').join(',');
+  const runsOfRoot = (rootId) => get(`SELECT COUNT(*) AS n FROM comm_runs r WHERE r.kind IN (${COUNTED_IN}) AND ${OF_ROOT}`, ...COUNTED_RUN_KINDS, rootId, missionOfRoot(rootId)).n;
+  // Tâche choisie par le Studio (« en cours ») dont l'exécution n'a pas encore de trace : elle occupe déjà une place.
+  const RESERVED = "FROM comm_tasks t WHERE t.state = 'running' AND t.device = ? AND t.id != ? AND NOT EXISTS (SELECT 1 FROM comm_runs r WHERE r.task_id = t.id AND r.started_at >= COALESCE(t.started_at, ''))";
+  const reservedStarts = (exceptTaskId = '') => get(`SELECT COUNT(*) AS n ${RESERVED}`, device, exceptTaskId).n;
+  const reservedOfRoot = (rootId, exceptTaskId = '') => get(`SELECT COUNT(*) AS n ${RESERVED} AND t.root_task_id = ?`, device, exceptTaskId, rootId).n;
+  const dayReason = (exceptTaskId = '') => { const max = dailyLimit(); return runsToday() + reservedStarts(exceptTaskId) >= max ? { limit: 'day', message: `Quota quotidien de ${max} exécutions atteint : réessayez demain.` } : null; };
+  const rootReason = (rootId, exceptTaskId = '') => {
+    if (!rootId) return null;
+    const cap = rootCap(rootId), used = runsOfRoot(rootId) + reservedOfRoot(rootId, exceptTaskId);
+    return used >= cap ? { limit: 'root', message: `Plafond d’exécutions de la mission atteint (${used} sur ${cap}) : augmentez-le pour continuer.` } : null;
+  };
+  const limits = () => ({ runsPerDay: dailyLimit(), runsPerRoot: rootDefault(), defaults: { runsPerDay: LIMITS.maxRunsPerDay, runsPerRoot: LIMITS.maxRunsPerRoot }, ceilings: { runsPerDay: LIMITS.maxRunsPerDayCeiling, runsPerRoot: LIMITS.maxRunsPerRootCeiling } });
+  const setLimits = (input = {}) => {
+    const next = {};
+    if (input.runsPerDay !== undefined) next['limit.runsPerDay'] = intIn(input.runsPerDay, LIMITS.maxRunsPerDayCeiling, 'Quota quotidien d’exécutions');
+    if (input.runsPerRoot !== undefined) next['limit.runsPerRoot'] = intIn(input.runsPerRoot, LIMITS.maxRunsPerRootCeiling, 'Plafond d’exécutions par mission');
+    if (!Object.keys(next).length) throw bad('Aucun plafond à enregistrer.');
+    tx(() => { for (const [k, v] of Object.entries(next)) setMeta(k, v); });
+    return limits();
+  };
+  const CAP_NOTE = 'Plafond d’exécutions de la mission';
+  const setRootRunCap = (id, n) => {
+    const t = task(id);
+    if (t.rootTaskId !== t.id) throw bad('Le plafond d’exécutions se règle sur la demande racine.', 409);
+    const v = intIn(n, LIMITS.maxRunsPerRootCeiling, 'Plafond d’exécutions de la mission');
+    tx(() => {
+      setMeta(`limit.runsRoot:${id}`, v);
+      for (const r of all(`SELECT id FROM comm_tasks WHERE root_task_id = ? AND state = 'blocked' AND state_note LIKE '${CAP_NOTE}%'`, id)) if (runsOfRoot(id) + reservedOfRoot(id) < v) { setTaskState(r.id, 'queued', 'Plafond augmenté par le propriétaire', { extra: { adopt: true } }); unblockDependents(r.id); }
+    });
+    return task(id);
+  };
   const unblockDependents = (id) => {
     for (const d of all("SELECT id FROM comm_tasks WHERE state = 'blocked' AND state_note LIKE 'Une tâche dont elle dépend%'")) {
       if (task(d.id).dependsOn.includes(id)) { setTaskState(d.id, 'queued', 'Relancée avec sa dépendance', { extra: { adopt: true } }); unblockDependents(d.id); }
@@ -424,7 +470,7 @@ export function createCommStore(db, { engines = null, journalDir = null, device 
   const mapTask = (t) => {
     if (!t) return null;
     const res = get('SELECT * FROM comm_results WHERE task_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', t.id);
-    return { id: t.id, automationKey: t.automation_key ?? null, missionId: t.mission_id, rootTaskId: t.root_task_id, parentTaskId: t.parent_task_id, threadId: t.thread_id, kind: t.kind, title: t.title, instruction: t.instruction, requestedBy: t.requested_by, assigneeId: t.assignee_id, depth: t.depth, state: t.state, stateNote: t.state_note, dependsOn: parseJsonList(t.depends_on), allowWeb: Boolean(t.allow_web), requiresSources: Boolean(t.requires_sources), withCatalog: Boolean(t.with_catalog), withIntegrations: parseJsonList(t.with_integrations), provider: t.provider ?? null, model: t.model ?? null, engineSource: t.engine_source ?? null, budgetUsd: t.budget_usd ?? null, spentUsd: t.budget_usd == null ? null : spentOf(t.root_task_id), unreportedRuns: t.budget_usd == null ? null : unreportedOf(t.root_task_id), dueAt: t.due_at, notBefore: t.not_before, attempts: t.attempts, maxAttempts: t.max_attempts, device: t.device, createdAt: t.created_at, updatedAt: t.updated_at, startedAt: t.started_at, finishedAt: t.finished_at, resultId: res?.id ?? null, verified: res ? Boolean(res.verified) : false };
+    return { id: t.id, automationKey: t.automation_key ?? null, missionId: t.mission_id, rootTaskId: t.root_task_id, parentTaskId: t.parent_task_id, threadId: t.thread_id, kind: t.kind, title: t.title, instruction: t.instruction, requestedBy: t.requested_by, assigneeId: t.assignee_id, depth: t.depth, state: t.state, stateNote: t.state_note, dependsOn: parseJsonList(t.depends_on), allowWeb: Boolean(t.allow_web), requiresSources: Boolean(t.requires_sources), withCatalog: Boolean(t.with_catalog), withIntegrations: parseJsonList(t.with_integrations), provider: t.provider ?? null, model: t.model ?? null, engineSource: t.engine_source ?? null, budgetUsd: t.budget_usd ?? null, spentUsd: t.budget_usd == null ? null : spentOf(t.root_task_id), unreportedRuns: t.budget_usd == null ? null : unreportedOf(t.root_task_id), runCap: t.root_task_id === t.id ? rootCap(t.id) : null, runsUsed: t.root_task_id === t.id ? runsOfRoot(t.id) : null, dueAt: t.due_at, notBefore: t.not_before, attempts: t.attempts, maxAttempts: t.max_attempts, device: t.device, createdAt: t.created_at, updatedAt: t.updated_at, startedAt: t.started_at, finishedAt: t.finished_at, resultId: res?.id ?? null, verified: res ? Boolean(res.verified) : false };
   };
   const task = (id) => { const t = get('SELECT * FROM comm_tasks WHERE id = ?', id); if (!t) throw notFound('Tâche'); return mapTask(t); };
   const mapResult = (r) => !r ? null : { id: r.id, taskId: r.task_id, agentId: r.agent_id, runId: r.run_id, summary: r.summary, body: r.body, sources: parseJsonList(r.sources), observed: (() => { try { return JSON.parse(r.observed); } catch { return {}; } })(), verified: Boolean(r.verified), level: r.level, verification: r.verification, verifiedBy: r.verified_by, createdAt: r.created_at };
@@ -441,6 +487,7 @@ export function createCommStore(db, { engines = null, journalDir = null, device 
       if (existing) return { task: mapTask(existing), created: false, reused: 'origin' };
       if (input.parentTaskId || input.allowWeb || !input.cacheKey) throw bad('Origine Automation non conforme.', 403);
     }
+    if (scenario === 'fictive') assertScenarioTask(input, { browser: fictiveBrowser }); // un essai fictif n'ouvre ni web, ni catalogue, ni intégration
     const instruction = clean(input.instruction, 'La demande', LIMITS.instruction, { required: true });
     assertNoSecret('La demande', instruction);
     const assignee = realAgent(input.assigneeId, 'Agent destinataire');
@@ -637,10 +684,17 @@ export function createCommStore(db, { engines = null, journalDir = null, device 
         postMessage(t.threadId, { kind: 'system', body: `Budget atteint : « ${short(t.instruction, 80)} » est bloquée. Vous pouvez augmenter le budget de la mission.`, taskId: t.id }, { type: 'system' });
         continue;
       }
+      // Plafond d'exécutions de la mission (nouveaux essais et consolidation compris) : arrêt net, repart quand le propriétaire l'augmente.
+      const capped = rootReason(t.rootTaskId);
+      if (capped) {
+        setTaskState(t.id, 'blocked', capped.message);
+        postMessage(t.threadId, { kind: 'system', body: `Plafond d’exécutions atteint : « ${short(t.instruction, 80)} » est bloquée. Vous pouvez augmenter le plafond de la mission.`, taskId: t.id }, { type: 'system' });
+        continue;
+      }
       if (busy.has(t.assigneeId)) continue;
       const why = blocked(t);
       if (why) { noteWaiting(t, why); continue; }
-      if (runsToday() >= LIMITS.maxRunsPerDay) return { quota: true };
+      if (dayReason()) return { quota: true };
       if (t.automationKey) run('UPDATE comm_tasks SET automation_lease=? WHERE id=?', new Date(Date.parse(now()) + 90000).toISOString(), t.id);
       return { task: setTaskState(t.id, 'running', '', { extra: { startedAt: now(), attempts: t.attempts + 1 } }) };
     }
@@ -682,8 +736,15 @@ export function createCommStore(db, { engines = null, journalDir = null, device 
     const todays = new Map(all(`SELECT provider, model, ${COLUMNS} FROM comm_runs WHERE started_at >= ? GROUP BY provider, model`, today).map((r) => [`${r.provider}|${r.model}`, shape(r)]));
     return {
       today: sum('started_at >= ?', today), total: sum('1 = 1'),
-      quota: { runsPerDay: LIMITS.maxRunsPerDay, remaining: Math.max(0, LIMITS.maxRunsPerDay - runsToday()) },
+      quota: { runsPerDay: dailyLimit(), remaining: Math.max(0, dailyLimit() - runsToday()) },
       note: 'Coût et jetons tels que rapportés par Claude Code ; abonnement existant, aucune API payante.',
+      // Quatre notions distinctes, jamais additionnées ni converties en pourcentage d'abonnement.
+      accounting: {
+        apiEquivalent: { kind: 'api-equivalent', note: 'Coût équivalent API : ce que ces exécutions auraient coûté au tarif de l’API, tel que rapporté par Claude Code. Ce n’est pas une facture.' },
+        billed: { amountUsd: null, note: 'Dépenses réellement facturées : Archipel ne les connaît pas (aucune API payante n’est utilisée). Consultez votre compte Claude pour toute dépense supplémentaire.' },
+        local: { runsPerDay: dailyLimit(), runsPerRoot: rootDefault() },
+        subscription: { known: false, note: 'Limites réelles de l’abonnement Claude : connues seulement quand Claude Code les signale (relevé daté ci-dessous) ; sinon inconnues. Archipel n’estime aucune part de quota consommée.' }
+      },
       byEngine: all(`SELECT provider, model, ${COLUMNS} FROM comm_runs GROUP BY provider, model ORDER BY provider, model`).map((r) => ({ provider: r.provider, model: r.model, today: todays.get(`${r.provider}|${r.model}`) ?? shape(null), total: shape(r) })),
       byAgent: all(`SELECT agent_id, ${COLUMNS} FROM comm_runs GROUP BY agent_id ORDER BY runs DESC`).map((r) => ({ agentId: r.agent_id, ...shape(r) }))
     };
@@ -859,12 +920,12 @@ export function createCommStore(db, { engines = null, journalDir = null, device 
     renewAutomation: (id) => run("UPDATE comm_tasks SET automation_lease=? WHERE id=? AND state='running' AND automation_key IS NOT NULL", new Date(Date.parse(now()) + 90000).toISOString(), id),
     setAutomationGate: (gate, onInterrupted = () => {}) => { automationGate = gate; automationInterrupted = onInterrupted; }, automationAllowed: (t) => !t.automationKey || automationGate(t.automationKey, t),
     device, schemaVersion, lastMigration, rollback, journalError: () => journalError,
-    status: () => ({ schemaVersion: schemaVersion(), device, journalDir: journalDir ? resolve(journalDir) : null, journalError, lastMigration, limits: LIMITS, webTools: WEB_TOOLS }),
+    status: () => ({ scenario, effectiveLimits: limits(), schemaVersion: schemaVersion(), device, journalDir: journalDir ? resolve(journalDir) : null, journalError, lastMigration, limits: LIMITS, webTools: WEB_TOOLS }),
     createThread, addMember, thread, threadForMission, listThreads, postMessage, getMessage, listMessages, markDelivery, pendingFor,
     startRun, endRun, getRun, activeRuns, recentRuns, runsOfTask, usage, available, agentInfo: (id) => agentRow(id), slugOf, agentOfSlug, realAgent, nameOf,
-    visibleMessages, quotaExceeded: () => runsToday() >= LIMITS.maxRunsPerDay,
+    visibleMessages, quotaExceeded: () => Boolean(dayReason()), limits, setLimits, setRootRunCap, scenario,
     createTask, task, listTasks, setTaskState, approveTask, cancelTask, retryTask, adoptTask, setTaskEngine, setBudget, spentOf, budgetExceeded, verifyTask, expireDue, claimNext, recordResult, resultOf, results, recover,
     notifications, markSeen: () => { setMeta('seen_at', now()); return { seenAt: meta('seen_at') }; }, exchanges,
-    importJournal, check, flushOutbox
+    importJournal, check, flushOutbox, getMeta: meta, setMeta
   };
 }

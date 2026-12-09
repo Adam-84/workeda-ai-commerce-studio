@@ -6,6 +6,7 @@ import { isValidIslandStyle, normalizeIslandStyle } from '../public/island-style
 import { SKILL_SCHEMA, createSkillStore } from './studio-skills.js';
 import { createMemoryStore } from './studio-memory.js';
 import { createCommStore } from './studio-comm.js';
+import { assertScenarioPath, guardScenarioDatabase } from './scenario-guard.js';
 import { createShopStore } from './studio-shop.js';
 import { createShopConnector } from './shop-readonly.js';
 import { findSecret } from './memory-core.js';
@@ -66,6 +67,8 @@ const links = (list) => {
 const mapMessage = (row) => ({ ...row, fromAgentId: row.from_agent_id, toAgentId: row.to_agent_id, missionId: row.mission_id });
 
 export function createStudio(filename = 'data/workeda.db', options = {}) {
+  const fictive = options.scenario === 'fictive';
+  if (fictive) assertScenarioPath(filename); // avant toute ouverture : jamais la base réelle
   const db = new DatabaseSync(filename);
   db.exec(`PRAGMA foreign_keys = ON;
     PRAGMA busy_timeout = 5000;
@@ -426,14 +429,15 @@ export function createStudio(filename = 'data/workeda.db', options = {}) {
   };
   // Communication entre agents : tables à part, chaque tâche déléguée est une mission (moteur existant), le journal voyage avec git.
   api.engines = createEngineStore(db, { clock: options.clock, emit });
-  api.comm = createCommStore(db, { journalDir: options.commJournalDir ?? null, device: memory.device, memory, emit, backup: memory.backup, clock: options.clock, engines: api.engines, missions: { create: (m) => api.createMission(m), setState: (id, st) => api.setMissionState(id, st) } });
+  api.comm = createCommStore(db, { scenario: fictive ? 'fictive' : null, fictiveBrowser: fictive && options.fictiveBrowser === true, journalDir: options.commJournalDir ?? null, device: memory.device, memory, emit, backup: memory.backup, clock: options.clock, engines: api.engines, missions: { create: (m) => api.createMission(m), setState: (id, st) => api.setMissionState(id, st) } });
   // Catalogue Shopify : relevés datés en LECTURE SEULE (le connecteur n'a aucune écriture). Injectable pour les tests ; sans jeton, pages publiques.
-  let connector = options.shopConnector; if (connector === undefined) { try { connector = createShopConnector({ env: options.env ?? process.env, ...(options.shopFetch ? { fetchImpl: options.shopFetch } : {}) }); } catch { connector = null; } }
+  let connector = fictive ? null : options.shopConnector; if (connector === undefined) { try { connector = createShopConnector({ env: options.env ?? process.env, ...(options.shopFetch ? { fetchImpl: options.shopFetch } : {}) }); } catch { connector = null; } }
   api.shop = createShopStore(db, { connector, clock: options.clock });
   // Integration Center (DSers, 17TRACK) : lecture seule, réseau réel désactivé par défaut, jetons chiffrés hors base et hors git.
   const secretsDir = options.secretsDir ?? (filename === ':memory:' ? null : join(dirname(filename), 'secrets'));
   const secrets = options.secrets ?? createSecretStore({ dir: secretsDir }); // sans dossier (base en mémoire) : stockage indisponible, jamais de repli en clair
-  api.integrations = createIntegrationService({ db, secrets, shop: api.shop, env: options.env ?? process.env, fetchImpl: options.integrationsFetch, now: options.nowMs, redirectUri: options.redirectUri, sleep: options.integrationsSleep });
+  api.integrations = createIntegrationService({ db, secrets, shop: api.shop, env: fictive ? {} : options.env ?? process.env, fetchImpl: options.integrationsFetch, now: options.nowMs, redirectUri: options.redirectUri, sleep: options.integrationsSleep });
+  if (fictive) { api.scenario = 'fictive'; try { guardScenarioDatabase(db); } catch (e) { db.close(); throw e; } } // base vide ou déjà marquée, sinon refus
   api.automation = createAutomationStore(db, { clock: options.clock, backup: memory.backup, identity: options.automationIdentity ?? automationIdentity(filename), aiAvailable: options.aiAvailable ?? ((slug) => !api.engines.reason(api.engines.resolve(api.comm.agentOfSlug(slug)))), validateAgent: (slug) => api.comm.available(api.comm.agentOfSlug(slug)), cancelTask: (id) => { const t = api.comm.task(id); if (t.state === 'running') return false; if (['queued','pending_approval','blocked'].includes(t.state)) api.comm.cancelTask(id, 'Automatisation désactivée ou suspendue'); return true; } });
   api.comm.setAutomationGate((key, task = null) => {
     try {

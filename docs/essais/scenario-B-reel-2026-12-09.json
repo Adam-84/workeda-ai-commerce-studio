@@ -1,0 +1,272 @@
+{
+  "plan": "SCÉNARIO B — navigation simultanée : Noah (offre A) et Harper (offre B) sur le parcours fictif « competitors » (https://archipel.test/simulation/competitors/…)\n  modèle : haiku · mode du navigateur : isolated (2 Chromium indépendants attendus) · appels réels max : 2 · budget plafond total : 0.3 $ (0.15 $ par mission) · durée max : 300 s\n  garde-fous : base en mémoire ; scénario fictif ; 11 outils browser_* seulement ; compteur d'appels ; runsPerDay=2 ; aucun réseau réel ; environnement du runner assaini\n  succès : 2 navigateurs actifs en même temps (chevauchement des appels d'outils horodatés) ; chacun ne voit que ses pages ; Live View distinct par session ; prix exacts rapportés ;\n           quotas respectés ; aucune session ni processus Chromium restant ; mémoire en attente ; coût ≤ plafond\n  mesures : RAM et CPU (Studio, Chromium, runners Claude, serveurs MCP, total), jetons, durées, appels MCP, exécutions IA, coût équivalent API, récupération après fermeture",
+  "mode": "réel",
+  "engineMode": "isolated",
+  "model": "haiku",
+  "calls": 2,
+  "seconds": 10,
+  "parallelisme": {
+    "overlapMs": 3555,
+    "alternances": 9,
+    "echantillonsAvec2NavigateursActifs": 16,
+    "echantillons": 33,
+    "maxActive": 2,
+    "maxSessions": 2,
+    "intervalles": {
+      "noah": {
+        "debut_ms": 1988,
+        "fin_ms": 5946
+      },
+      "harper": {
+        "debut_ms": 1845,
+        "fin_ms": 5543
+      }
+    }
+  },
+  "isolation": {
+    "sessions": [
+      {
+        "id": "0365b20c",
+        "agent": "harper",
+        "mode": "isolated",
+        "urls": [
+          "https://archipel.test/simulation/competitors",
+          "https://archipel.test/simulation/competitors/offer-b"
+        ]
+      },
+      {
+        "id": "f225d944",
+        "agent": "noah",
+        "mode": "isolated",
+        "urls": [
+          "https://archipel.test/simulation/competitors",
+          "https://archipel.test/simulation/competitors/offer-a"
+        ]
+      }
+    ],
+    "tabIdsCommuns": [],
+    "accesCroise": false
+  },
+  "liveView": {
+    "noah": {
+      "images": 2,
+      "inchangees": 5,
+      "jpeg": true,
+      "octetsMax": 24100
+    },
+    "harper": {
+      "images": 2,
+      "inchangees": 4,
+      "jpeg": true,
+      "octetsMax": 24100
+    }
+  },
+  "agents": {
+    "noah": {
+      "etat": "done",
+      "duree_s": 9.4,
+      "appelsMcp": 5,
+      "extraits": [
+        "[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true,\\\"state\\\":\\\"active\\\",\\\"service\\\":\\\"competitors\\\",\\\"tabs\\\":[{\\\"tab\\\":\\\"t1\\\",\\\"path\\\":\\\"/simulation/compe",
+        "[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true,\\\"tab\\\":\\\"t1\\\",\\\"path\\\":\\\"/simulation/competitors/offer-a\\\",\\\"http_status\\\":200,\\\"readable\\\":true}\"}]",
+        "[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true,\\\"tab\\\":\\\"t1\\\",\\\"url\\\":\\\"https://archipel.test/simulation/competitors/offer-a\\\",\\\"title\\\":\\\"Offre A · L",
+        "[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true,\\\"tab\\\":\\\"t1\\\",\\\"url\\\":\\\"https://archipel.test/simulation/competitors/offer-a\\\",\\\"title\\\":\\\"Offre A · L",
+        "[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true,\\\"closed\\\":\\\"t1\\\",\\\"tabs\\\":[]}\"}]"
+      ],
+      "refus": 0,
+      "outils": [
+        "browser_open {\"service\":\"competitors\"}",
+        "browser_navigate {\"url\":\"/simulation/competitors/offer-a\",\"tab\":\"t1\"}",
+        "browser_observe {\"tab\":\"t1\",\"section\":\"prices\"}",
+        "browser_observe {\"tab\":\"t1\",\"section\":\"text\"}",
+        "browser_close {\"tab\":\"t1\"}"
+      ],
+      "cout_usd": 0.00227145,
+      "jetons": {
+        "input": 10,
+        "output": 1092,
+        "cacheRead": 26145,
+        "cacheCreate": 7315
+      },
+      "resultat": {
+        "tours": 6,
+        "dureeCli_ms": 8330,
+        "dureeApi_ms": 7606
+      },
+      "plugins": [
+        "cc-plugin-agents-md",
+        "cc-plugin-telemetry",
+        "cc-plugin-privacy",
+        "cc-plugin-plugin-authoring",
+        "cc-plugin-verbs"
+      ],
+      "mcp": [
+        {
+          "name": "archipel-browser",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "nbOutilsInit": 11,
+      "modele": "claude-haiku-5-5",
+      "resume": "Offre A (Lampe Halo) relevée sur le parcours fictif competitors : prix 30,00 € TTC, livraison 5,00 €.",
+      "corps": "Relevé de l'offre A, parcours fictif « competitors ».\n\nProduit : Offre A · Lampe Halo\nPrix relevé : 30,00 € TTC (valeur exacte lue sur la page : « Prix : 30,00 € TTC »)\nLivraison relevée : 5,00 € (valeur exacte lue sur la page : « Livraison 5,00 € »)\nDisponibilité affichée : « Disponible en stock. »\nCaractéristiques affichées : Hauteur 40 cm ; LED 8 W\nConditions de retour : la page affiche le libe",
+      "observe": [
+        "https://archipel.test/simulation/competitors/offer-a"
+      ]
+    },
+    "harper": {
+      "etat": "done",
+      "duree_s": 9.2,
+      "appelsMcp": 4,
+      "extraits": [
+        "[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true,\\\"state\\\":\\\"active\\\",\\\"service\\\":\\\"competitors\\\",\\\"tabs\\\":[{\\\"tab\\\":\\\"t1\\\",\\\"path\\\":\\\"/simulation/compe",
+        "[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true,\\\"tab\\\":\\\"t1\\\",\\\"path\\\":\\\"/simulation/competitors/offer-b\\\",\\\"http_status\\\":200,\\\"readable\\\":true}\"}]",
+        "[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true,\\\"tab\\\":\\\"t1\\\",\\\"url\\\":\\\"https://archipel.test/simulation/competitors/offer-b\\\",\\\"title\\\":\\\"Offre B · L",
+        "[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true,\\\"closed\\\":\\\"t1\\\",\\\"tabs\\\":[]}\"}]"
+      ],
+      "refus": 0,
+      "outils": [
+        "browser_open {\"service\":\"competitors\"}",
+        "browser_navigate {\"url\":\"/simulation/competitors/offer-b\",\"tab\":\"t1\"}",
+        "browser_observe {\"tab\":\"t1\",\"section\":\"overview\"}",
+        "browser_close {\"tab\":\"t1\"}"
+      ],
+      "cout_usd": 0.00221731,
+      "jetons": {
+        "input": 10,
+        "output": 1029,
+        "cacheRead": 25841,
+        "cacheCreate": 7217
+      },
+      "resultat": {
+        "tours": 5,
+        "dureeCli_ms": 8219,
+        "dureeApi_ms": 7331
+      },
+      "plugins": [
+        "cc-plugin-agents-md",
+        "cc-plugin-telemetry",
+        "cc-plugin-privacy",
+        "cc-plugin-plugin-authoring",
+        "cc-plugin-verbs"
+      ],
+      "mcp": [
+        {
+          "name": "archipel-browser",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "nbOutilsInit": 11,
+      "modele": "claude-haiku-5-5",
+      "resume": "Offre B (Lampe Halo) relevée sur le parcours competitors : prix TTC 34,00 € avec livraison incluse.",
+      "corps": "Relevé Offre B · Lampe Halo (parcours fictif « competitors »)\nURL observée : https://archipel.test/simulation/competitors/offer-b (HTTP 200), relevée via browser_observe (section overview) le 2026-12-09.\n\nValeurs exactes lues sur la page :\n- Prix : « 34,00 € TTC · Livraison incluse » (texte affiché : « Prix : 34,00 € TTC · Livraison incluse »)\n- Prix TTC : 34,00 EUR\n- Livraison : incluse (aucun mo",
+      "observe": [
+        "https://archipel.test/simulation/competitors/offer-b"
+      ]
+    }
+  },
+  "consommation": {
+    "avantMo": {
+      "studio": 122,
+      "total": 122
+    },
+    "pic_Mo": {
+      "studio": 139,
+      "chromium": 893,
+      "runners": 552,
+      "mcp": 123,
+      "pilotePlaywright": 0,
+      "total": 1652,
+      "heapStudio": 55
+    },
+    "processusAuPic": {
+      "chromium": 16,
+      "runners": 6,
+      "mcp": 2
+    },
+    "cpuPic_coeurs": {
+      "studio": 0.17,
+      "chromium": 4.16,
+      "runners": 1.51,
+      "mcp": 0.27,
+      "total": 4.52,
+      "coeursMachine": 12
+    },
+    "cpuMoyen_coeurs": 0.47,
+    "apresFermetureMo": {
+      "studio": 111,
+      "chromium": 0,
+      "runners": 0,
+      "total": 111,
+      "processus": {
+        "chromium": 0,
+        "runner": 0,
+        "mcp": 0,
+        "driver": 0
+      }
+    },
+    "note": "Mémoire Windows = working set (les pages partagées sont comptées plusieurs fois : borne haute). CPU = cœurs occupés (1,0 = un cœur plein)."
+  },
+  "couts": {
+    "total_usd": 0.00448876,
+    "parAgent": {
+      "noah": 0.00227145,
+      "harper": 0.00221731
+    },
+    "executionsIA": 2,
+    "note": "Coût équivalent API calculé par la CLI à partir des jetons (tarif API) ; la facturation réelle dépend du compte."
+  },
+  "fileAttente": {
+    "etats": [
+      {
+        "t_ms": 528,
+        "noah": "running",
+        "harper": "running"
+      },
+      {
+        "t_ms": 2568,
+        "noah": "running",
+        "harper": "running"
+      },
+      {
+        "t_ms": 4600,
+        "noah": "running",
+        "harper": "running"
+      },
+      {
+        "t_ms": 6642,
+        "noah": "running",
+        "harper": "running"
+      },
+      {
+        "t_ms": 8668,
+        "noah": "running",
+        "harper": "running"
+      }
+    ]
+  },
+  "checks": {
+    "deux navigateurs actifs en même temps (échantillons du moteur)": true,
+    "chevauchement horodaté des appels d'outils Noah/Harper (> 1 s)": true,
+    "appels d'outils entrelacés (≥ 4 alternances)": true,
+    "jamais plus de 2 navigateurs actifs": true,
+    "deux Chromium indépendants (mode isolated), processus distincts": true,
+    "chaque session ne voit que ses pages (aucune URL de l'autre offre)": true,
+    "aucun identifiant d'onglet partagé entre les deux sessions": true,
+    "Live View : images JPEG distinctes par session": true,
+    "Noah : prix et livraison de l'offre A exacts, sans le prix de B": true,
+    "Harper : prix et livraison de l'offre B exacts, sans le prix de A": true,
+    "sources citées pour chaque rapport": true,
+    "seuls les outils browser_* ont été utilisés": true,
+    "au plus 2 appels IA (compteur)": true,
+    "quotas Comms respectés": true,
+    "aucune session restante, aucun Chromium restant": true,
+    "mémoire non activée sans validation": true,
+    "aucun secret ni adresse e-mail dans les sorties": true,
+    "coût total ≤ 0.3 $": true,
+    "dans la durée impartie": true
+  },
+  "verdict": "RÉUSSI"
+}

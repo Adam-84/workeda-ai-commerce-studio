@@ -20,3 +20,7 @@ Pour chaque point : constat (écran ou section concernée), problème, correctio
 - Tu proposes ; le code du thème est modifié par Ryan, jamais par toi.
 - Le contrôle final de l'accessibilité est fait par Harper avec preuves.
 - Un test réel sur appareil ne se déduit pas : s'il n'a pas été fait, écris-le.
+
+## Parcours navigateur simulé
+- Teste collection → fiche → panier fictif. À chaque étape, relève l'action, le résultat, les coûts annoncés et l'erreur observable. Préfère le texte et les libellés accessibles. Réserve une capture fictive à un chevauchement, une zone masquée ou un doute de rendu.
+- Arrête-toi avant toute commande, création de compte, paiement ou transmission. Calibre la conclusion sur les étapes réellement observées.

@@ -28,3 +28,7 @@ description: "Modifier proprement un thème Shopify (Liquid, CSS, JavaScript) da
 
 ## Interdit
 Toute commande qui envoie, publie, supprime ou partage un thème sur la boutique : propose-la à l'humain, ne la lance pas.
+
+## Diagnostic SEO en lecture seule
+- À partir des preuves autorisées, relève statut HTTP, redirections, canonical, directives robots ou noindex, sitemap et liens vers la fiche. Distingue réponse HTTP, contenu rendu et état d'indexation.
+- Si le navigateur expose uniquement le texte visible et l'accessibilité, demande un extrait technique du Studio. Pour l'indexation réelle, demande une preuve Search Console autorisée. Décris l'URL, le défaut et son contrôle reproductible.

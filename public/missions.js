@@ -193,6 +193,7 @@ export function missionsTab({ agent, agents, missions, save, get, send, announce
       field('Priorité', h('select', { name: 'priority' }, Object.entries(PRIORITY_LABELS).map(([k, label]) => h('option', { value: k, selected: k === v.priority }, label)))),
       area('expectedResult', 'Résultat attendu', v.expectedResult),
       h('fieldset', {}, h('legend', {}, 'Contexte fourni'),
+        h('p', { class: 'note' }, 'Ce texte est transmis (limité à 2 000 caractères) à l’agent à qui vous confiez la mission. Un agent délégué par un collègue ne le reçoit pas : il ne voit que la consigne rédigée par ce collègue, qui doit y recopier les chiffres utiles.'),
         area('contextText', 'Texte', v.contextText),
         field('Liens', h('textarea', { name: 'contextLinks', rows: 2, spellcheck: 'false', placeholder: 'https://…' }, v.contextLinks.join('\n')), 'Une adresse par ligne (http:// ou https://). Un lien est enregistré comme référence : son contenu n’est pas consulté.')),
       h('fieldset', {}, h('legend', {}, 'Contraintes et validations'),

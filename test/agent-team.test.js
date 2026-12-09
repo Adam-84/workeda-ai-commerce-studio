@@ -20,10 +20,10 @@ const TEAM = {
   olivia: { department: 'Direction', role: 'Coordinatrice des missions', model: 'sonnet', tools: R, connectors: [], collaborates: 'tous', rule: ['demandes à Alexander'] },
   sophia: { department: 'Laboratoire', role: 'Analyste de marché e-commerce', model: 'sonnet', tools: ['WebSearch', 'WebFetch', ...R], connectors: ['web'], collaborates: ['noah', 'lucas', 'alexander'], rule: ['cinq recommandations'] },
   noah: { department: 'Laboratoire', role: 'Analyste de veille concurrentielle', model: 'sonnet', tools: ['WebSearch', 'WebFetch', ...R], connectors: ['web', 'shopify-admin'], collaborates: ['sophia', 'isabella', 'chloe'], rule: ['son lien et sa date'] },
-  lucas: { department: 'Catalogue', role: 'Responsable catalogue Shopify', model: 'sonnet', tools: R, connectors: ['shopify-admin'], collaborates: ['isabella', 'chloe', 'benjamin'], rule: ['par priorité'] },
+  lucas: { department: 'Catalogue', role: 'Responsable catalogue Shopify', model: 'sonnet', tools: R, connectors: [], collaborates: ['isabella', 'chloe', 'benjamin'], rule: ['par priorité'] },
   isabella: { department: 'Catalogue', role: 'Analyste des prix et marges', model: 'sonnet', tools: R, connectors: ['shopify-admin', 'dsers'], collaborates: ['noah', 'lucas', 'benjamin'], rule: ['formule'] },
   chloe: { department: 'Création', role: 'Designer UX/UI e-commerce', model: 'sonnet', tools: ['WebFetch', ...R], connectors: ['web', 'shopify-admin'], collaborates: ['sophia', 'ryan', 'harper'], rule: ["mobile d'abord"] },
-  ryan: { department: 'Création', role: 'Développeur Shopify', model: 'opus', tools: ['Read', 'Edit', 'Write', 'Grep', 'Glob', 'Bash'], connectors: ['shopify-cli', 'codex-cli'], collaborates: ['chloe', 'harper', 'olivia'], rule: ['shopify theme push', 'shopify theme publish'] },
+  ryan: { department: 'Création', role: 'Développeur Shopify', model: 'opus', tools: ['Read', 'Edit', 'Write', 'Grep', 'Glob', 'Bash'], connectors: ['shopify-cli'], collaborates: ['chloe', 'harper', 'olivia'], rule: ['shopify theme check'] },
   harper: { department: 'Opérations', role: 'Responsable contrôle qualité', model: 'sonnet', tools: [...R, 'Bash'], connectors: ['shopify-cli', 'playwright'], collaborates: ['ryan', 'chloe', 'alexander'], rule: ['« À corriger »'] },
   maxime: { department: 'Catalogue', role: 'Responsable des applications Shopify et optimisation de la conversion', model: 'sonnet', tools: ['WebSearch', 'WebFetch', ...R], connectors: ['shopify-apps', 'web'], collaborates: ['lucas', 'chloe', 'isabella', 'benjamin', 'noah'], rule: ['indice, jamais une preuve'] },
   benjamin: { department: 'Données', role: 'Analyste des performances commerciales', model: 'sonnet', tools: R, connectors: ['shopify-admin'], collaborates: ['alexander', 'lucas', 'isabella'], rule: ['période'] }
@@ -67,8 +67,8 @@ test('no raw file uses Markdown bold', () => {
 
 test('Ryan has a command allowlist and Harper names her checks', () => {
   const ryan = readFileSync(join(DIR, 'ryan.md'), 'utf8');
-  assert.ok(ryan.includes('Les seules commandes Shopify CLI que tu lances'));
-  assert.ok(ryan.includes('codex exec --sandbox read-only'));
+  assert.match(ryan, /La seule commande Shopify CLI permise est « shopify theme check »/);
+  assert.doesNotMatch(ryan, /shopify theme pull|codex exec/);
   assert.ok(readFileSync(join(DIR, 'harper.md'), 'utf8').includes('shopify theme check'));
   assert.ok(readFileSync(join(DIR, 'harper.md'), 'utf8').includes('Les seules commandes que tu lances'));
 });

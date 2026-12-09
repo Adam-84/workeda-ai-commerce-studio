@@ -50,3 +50,9 @@ test('focused typing toggles hands only, legs stay still', () => {
 });
 
 test('every option list is non-empty', () => { for (const k of Object.keys(OPTIONS)) assert.ok(OPTIONS[k].length > 0); });
+
+test('the shipped sprite manifest is empty, so generated characters stay and the page logs no 404', async () => {
+  const { readFileSync } = await import('node:fs');
+  const m = JSON.parse(readFileSync(new URL('../public/assets/characters/manifest.json', import.meta.url), 'utf8'));
+  assert.deepEqual(m.variants, []);
+});

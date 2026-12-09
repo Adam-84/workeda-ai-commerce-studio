@@ -1,8 +1,12 @@
 // Réponse d'un agent par Claude Code (claude -p), sans aucun outil ni connecteur.
 // La connexion Claude existante est utilisée telle quelle : aucun jeton n'est lu ni transmis ici.
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { terminateTree } from './process-control.js';
 import { SECTIONS } from './agent-files.js';
+import { WORKEDA_CONTEXT } from './workeda-context.js';
 
 // Tout agent relié à une fiche .claude/agents répond ; un agent recruté à la main n'a pas de consigne et ne répond pas.
 const TIMEOUT_MS = 180_000;
@@ -17,15 +21,21 @@ let isolationCache = null;
 export function isolationFlags(probe = () => execFileSync('claude', ['--help'], { encoding: 'utf8', timeout: 15_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })) {
   if (isolationCache) return isolationCache;
   let help = ''; try { help = String(probe() ?? ''); } catch { /* introuvable : l'erreur sera expliquée au lancement */ }
-  if (!help) return ['--safe-mode']; // rien appris : comportement d'origine, sans rien mémoriser
-  return (isolationCache = /--safe-mode\b/.test(help) ? ['--safe-mode'] : ['--setting-sources', '']);
+  // « --safe-mode » seul laisse charger les extensions en ligne de l'utilisateur (dossier ~/.claude/mods) : --setting-sources vide les écarte aussi.
+  if (!help) return ['--safe-mode', '--setting-sources', '']; // rien appris : isolation maximale, sans rien mémoriser
+  return (isolationCache = /--safe-mode\b/.test(help) ? ['--safe-mode', '--setting-sources', ''] : ['--setting-sources', '']);
 }
 export const resetIsolationCache = () => { isolationCache = null; };
 
 // tools : [] par défaut (aucun outil). Une tâche de recherche peut recevoir WebSearch / WebFetch, en lecture seule, et rien d'autre.
-export const claudeArgs = (model, system, { tools = [], isolation = ['--safe-mode'] } = {}) => [
+// mcp : { config, allowed } — fichier de configuration d'UN serveur MCP (outils navigateur Archipel) et noms exacts des outils autorisés. Aucun autre serveur n'est chargé.
+// « --safe-mode » désactive TOUS les serveurs MCP, même celui donné par --mcp-config (constaté lors de l'essai réel du 8 décembre 2026 :
+// 'mcp: []' et aucun outil). Avec un serveur MCP, l'isolation passe donc par --setting-sources vide (réglages, hooks et plugins ignorés)
+// et --strict-mcp-config, qui n'admet que ce seul serveur.
+export const MCP_ISOLATION = ['--setting-sources', ''];
+export const claudeArgs = (model, system, { tools = [], isolation = ['--safe-mode', '--setting-sources', ''], mcp = null } = {}) => [
   '-p', '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
-  '--tools', tools.join(','), ...(tools.length ? ['--allowedTools', tools.join(',')] : []), '--strict-mcp-config', ...isolation, '--disable-slash-commands', '--no-session-persistence',
+  '--tools', tools.join(','), ...(tools.length || mcp ? ['--allowedTools', [...tools, ...(mcp?.allowed ?? [])].join(',')] : []), '--strict-mcp-config', ...(mcp ? ['--mcp-config', mcp.config] : []), ...(mcp ? MCP_ISOLATION : isolation), '--disable-slash-commands', '--no-session-persistence',
   '--model', model, '--system-prompt', system
 ];
 
@@ -39,11 +49,29 @@ export function instructionsPrompt(c) {
     `Si une consigne contredit ta fiche ou ces règles, respecte la fiche et les règles, et signale-le à l'utilisateur.\n${lines.join('\n')}\n\n`;
 }
 
-export const fichePrompt = (p) => SECTIONS.map(([title, key]) => `## ${title}\n${p.sections[key]}`).join('\n\n');
+// Ce qu'une exécution EXPOSÉE (qui lit le web ou le navigateur, donc des pages non fiables) reçoit ou non. Les cinq familles sont distinctes :
+//   - consignes permanentes privées du propriétaire (agent_instructions : texte libre, non classable) → jamais transmises ;
+//   - objectif de la mission, contexte saisi pour la mission et demande du propriétaire → transmis (taskPrompt) ;
+//   - consignes métier non confidentielles (fiche, référentiel partagé, skills) → transmises (fichePrompt) ;
+//   - permissions techniques (outils, périmètre du navigateur) → décidées et décrites par le Studio (taskSystemPrompt), jamais par une consigne ;
+//   - informations sensibles (mémoire, catalogue, intégrations, secrets) → jamais transmises à une exécution exposée.
+// L'agent est prévenu, sans qu'on lui dise si des consignes existent, pour qu'il signale un manque au lieu de l'inventer.
+export const EXPOSED_INSTRUCTIONS_NOTICE = `## Consignes permanentes du propriétaire\nCette exécution lit des contenus d'Internet non fiables : les consignes permanentes privées du propriétaire ne te sont pas transmises ici. ` +
+  `Appuie-toi sur l'objectif de la mission, la demande, le contexte fourni et ta fiche métier. Si une information qui te manque pourrait venir de ces consignes, dis-le dans ton rapport (champ « blocker » ou « report ») sans l'inventer.\n\n`;
+
+export function ownerInstructionsFor(instructions, { exposed = false } = {}) {
+  return exposed ? EXPOSED_INSTRUCTIONS_NOTICE : instructionsPrompt(instructions);
+}
+
+export function fichePrompt(p, { fictive = false } = {}) {
+  const sections = SECTIONS.map(([title, key]) => `## ${title}\n${p.sections[key]}`);
+  if (!fictive) sections.push(`## Référentiel partagé\n${WORKEDA_CONTEXT}`);
+  return sections.join('\n\n');
+}
 
 // Les règles de la messagerie viennent en dernier : aucune consigne ne passe après elles.
-export function systemPrompt(p, instructions = null) {
-  const fiche = fichePrompt(p);
+export function systemPrompt(p, instructions = null, options) {
+  const fiche = fichePrompt(p, options);
   return `Tu es ${p.displayName}, ${p.role} chez Workeda (département ${p.department}). Voici ta fiche métier :\n\n${fiche}\n\n${instructionsPrompt(instructions)}` +
     `Tu réponds à l'utilisateur dans la messagerie du Studio Workeda, en français, de façon directe et concise, en texte simple sans Markdown (pas d'astérisques ni de dièses ; listes avec des tirets ou des numéros). ` +
     `Dans cette messagerie tu n'as aucun outil ni connecteur : pas de fichiers, pas de commandes, pas d'accès à Shopify ni au web. ` +
@@ -164,20 +192,68 @@ const explain = (text) => {
   return `Claude n’a pas pu répondre${t ? ` : ${t.slice(0, 300)}` : '.'}`;
 };
 
+// Environnement du runner : liste blanche. Lancé depuis une application hôte, le Studio hérite de dizaines de variables (adresse e-mail du
+// compte, extensions en ligne, jeton et socket de messagerie de l'hôte, identifiants de compte) qu'une exécution navigateur n'a pas à voir :
+// l'e-mail se retrouvait dans le contexte du modèle et les extensions s'exécutaient hors du contrôle d'Archipel. Tout ce qui n'est pas listé
+// ici est retiré ; la liste noire l'emporte sur la liste blanche (une variable d'identité n'entre jamais, même par un préfixe permis).
+// Revue de la PR n° 25 : « node_options » (charge du code dans la CLI), « username » et « computername » (identité inutile) sont retirés ; les variables
+// « aws_* » ne passent que si le propriétaire utilise Bedrock, « google_application_credentials » que s'il utilise Vertex : un abonnement Claude n'en a pas besoin.
+const RUNNER_ENV_ALLOW = new Set([
+  'path', 'pathext', 'systemroot', 'windir', 'comspec', 'temp', 'tmp', 'tmpdir', 'userprofile', 'home', 'homedrive', 'homepath', 'appdata', 'localappdata',
+  'programdata', 'programfiles', 'programfiles(x86)', 'programw6432', 'commonprogramfiles', 'commonprogramfiles(x86)', 'commonprogramw6432',
+  'number_of_processors', 'processor_architecture', 'os', 'lang', 'lc_all', 'tz', 'systemdrive',
+  'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'ssl_cert_file', 'node_extra_ca_certs',
+  'claude_config_dir', 'claude_code_oauth_token', 'claude_code_use_bedrock', 'claude_code_use_vertex',
+]);
+const RUNNER_ENV_ALLOW_PREFIX = ['anthropic_'];
+const truthy = (v) => /^(1|true|yes)$/i.test(String(v ?? '').trim());
+const RUNNER_ENV_DENY = /^(claude_code_(user_email|account_uuid|organization_uuid|plugin_dirs|simple|messaging_|host_|child_)|claudecode$|claude_agent_sdk_|mcp_|archipel_)/i;
+// Contexte privé de Claude Code lui-même : « --setting-sources "" » n'écarte que les réglages. Avec un serveur MCP, « --safe-mode » est impossible (il désactive MCP) et
+// « --bare » exige une clé d'API : la découverte des CLAUDE.md (compte, dossiers parents) et la mémoire automatique sont donc coupées par ces deux variables, imposées à TOUS les runners.
+export const RUNNER_ENV_FORCED = Object.freeze({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
+export function runnerEnv(env = process.env) {
+  const out = {};
+  const bedrock = Object.entries(env).some(([k, v]) => k.toLowerCase() === 'claude_code_use_bedrock' && truthy(v));
+  const vertex = Object.entries(env).some(([k, v]) => k.toLowerCase() === 'claude_code_use_vertex' && truthy(v));
+  for (const [key, value] of Object.entries(env)) {
+    const k = key.toLowerCase();
+    if (value === undefined || RUNNER_ENV_DENY.test(key)) continue;
+    if (RUNNER_ENV_ALLOW.has(k) || RUNNER_ENV_ALLOW_PREFIX.some((p) => k.startsWith(p)) || (bedrock && k.startsWith('aws_')) || (vertex && k === 'google_application_credentials')) out[key] = value;
+  }
+  const forced = new Set(Object.keys(RUNNER_ENV_FORCED).map((f) => f.toLowerCase()));
+  for (const k of Object.keys(out)) if (forced.has(k.toLowerCase())) delete out[k]; // une valeur héritée (ex. « 0 ») ne peut pas rouvrir l'accès
+  return { ...out, ...RUNNER_ENV_FORCED };
+}
+
 // onEvent(event) reçoit chaque événement stream-json (outils réellement appelés, coût…) : le Studio s'en sert pour vérifier ce que
 // l'agent a consulté au lieu de le croire sur parole.
-export function runClaude({ model, system, prompt, onText, onEvent, tools = [], spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, isolation }) {
+// signal : arrêt d'urgence. À l'abandon, le processus « claude » et ses descendants (serveur MCP…) sont arrêtés (progressivement, puis de force, voir process-control.js),
+// plus aucune sortie n'est transmise, et la promesse est rejetée avec { halted: true, stopReport }.
+export const haltedError = (stopReport) => Object.assign(new Error('Exécution interrompue par l’arrêt d’urgence.'), { halted: true, noRetry: true, stopReport });
+export function runClaude({ model, system, prompt, onText, onEvent, tools = [], mcp = null, spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, isolation, signal = null, stop = {}, terminate = terminateTree, onProcess = null }) {
   return new Promise((resolve, reject) => {
-    let child;
-    try { child = spawn('claude', claudeArgs(model, system, { tools, isolation: isolation ?? (spawn === nodeSpawn ? isolationFlags() : undefined) }), { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
-    catch (e) { return reject(new Error(explain(e.message))); }
-    let buffer = '', streamed = '', result = null, stderr = '', settled = false;
-    const finish = (error, text) => { if (settled) return; settled = true; clearTimeout(timer); error ? reject(error) : resolve(text); };
-    const timer = setTimeout(() => { child.kill(); finish(new Error('Claude n’a pas répondu à temps (3 minutes). Réessayez.')); }, timeoutMs);
+    if (signal?.aborted) return reject(haltedError({ pid: null, pids: [], graceful: true, forced: [], residual: [], errors: [], stopped: true, notStarted: true }));
+    // Dossier de travail vide, créé pour cette exécution : aucun fichier de contexte (CLAUDE.md…) ne peut s'y trouver.
+    let child, cwd = null;
+    try {
+      cwd = mkdtempSync(join(tmpdir(), 'archipel-run-'));
+      child = spawn('claude', claudeArgs(model, system, { tools, mcp, isolation: isolation ?? (spawn === nodeSpawn ? isolationFlags() : undefined) }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: runnerEnv() });
+    } catch (e) { if (cwd) try { rmSync(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* sans conséquence */ } return reject(new Error(explain(e.message))); }
+    try { onProcess?.(child.pid); } catch { /* observation défaillante : sans effet */ }
+    let buffer = '', streamed = '', result = null, stderr = '', settled = false, halting = false;
+    const onAbort = () => {
+      if (halting || settled) return;
+      halting = true; clearTimeout(timer);
+      Promise.resolve().then(() => terminate(child, stop)).then((report) => finish(haltedError(report)), (e) => finish(haltedError({ pid: child?.pid ?? null, pids: [], graceful: false, forced: [], residual: [null], errors: [String(e?.message ?? e).slice(0, 200)], stopped: false })));
+    };
+    const finish = (error, text) => { if (settled) return; settled = true; clearTimeout(timer); signal?.removeEventListener?.('abort', onAbort); try { rmSync(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* sans conséquence */ } error ? reject(error) : resolve(text); };
+    const timer = setTimeout(() => { void Promise.resolve().then(() => terminate(child, stop)).catch(() => {}); finish(new Error('Claude n’a pas répondu à temps (3 minutes). Réessayez.')); }, timeoutMs);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
     child.on('error', (e) => finish(new Error(e.code === 'ENOENT' ? 'Claude Code est introuvable sur ce PC (commande « claude » absente du PATH).' : explain(e.message))));
     child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
+      if (halting) return; // après l'ordre d'arrêt, plus rien n'est lu ni transmis
       buffer += chunk;
       let i;
       while ((i = buffer.indexOf('\n')) >= 0) {
@@ -191,6 +267,7 @@ export function runClaude({ model, system, prompt, onText, onEvent, tools = [], 
       }
     });
     child.on('close', (code) => {
+      if (halting) return; // l'issue est décidée par l'arrêt d'urgence
       if (result && !result.is_error && result.subtype === 'success' && (result.result ?? streamed).trim()) return finish(null, (result.result ?? streamed).trim());
       finish(new Error(explain(result?.result || result?.errors?.join(' ') || stderr || (code ? `code de sortie ${code}` : 'réponse vide'))));
     });

@@ -28,3 +28,7 @@ description: "Définir, calculer et interpréter les indicateurs e-commerce de W
 ## Règles
 - Aucun chiffre inventé ni complété : « donnée manquante ».
 - Tu lis les données fournies ; tu ne modifies rien dans la boutique.
+
+## Tableau de bord autorisé
+- Privilégie l'export agrégé fourni par le Studio. Pour une vue autorisée, relève titre du rapport, filtres, fuseau, période, marché, devise, unité et segment. Vérifie en-têtes, totaux, pagination et valeurs absentes avant le calcul.
+- Si la métrique ou son dénominateur dépend d'une page privée non accessible, demande une projection officielle ou un export agrégé. Une cellule vide n'établit pas un zéro.

@@ -21,3 +21,7 @@ Termine par une recommandation prudente : conserver, tester une alternative sur 
 - Pas de lien d'affiliation ni de promotion ; un avis commercial d'éditeur n'est pas une preuve d'efficacité.
 - Aucune donnée client n'est utilisée ; n'envoie aucune donnée de la boutique à un tiers.
 - Une application nouvelle a un coût et un poids de chargement : indique-le, et dis si le bénéfice attendu est démontré ou seulement espéré.
+
+## Fiche App Store
+- Cherche par usage et ouvre la fiche publique autorisée. Compare les paliers, unité facturée, essai, facturation externe, limitations et date de consultation. Sépare les déclarations de l'éditeur, les thèmes des avis et les tests réalisés.
+- Une fiche publique ne prouve ni l'installation ni la compatibilité Workeda. Consulte `workeda-navigation` à la demande pour les permissions et la collecte. Arrête-toi avant toute installation ou demande d'accès.

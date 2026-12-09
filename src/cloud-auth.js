@@ -10,7 +10,7 @@ export async function hashPassword(password) {
   return `scrypt$${salt}$${(await derive(password, salt, 64)).toString('hex')}`;
 }
 
-export function createCloudAuth({ passwordHash, origin, now = Date.now, sessionTtlMs = 12 * 3600000 } = {}) {
+export function createCloudAuth({ passwordHash, origin, now = Date.now, sessionTtlMs = 12 * 3600000, pathPrefix = '/auth', sessionCookie = 'archipel', onSessionEnd = () => {} } = {}) {
   let base;
   try { base = new URL(origin); } catch { throw new Error('ARCHIPEL_ORIGIN requis.'); }
   if (base.username || base.password || base.pathname !== '/' || base.search || base.hash ||
@@ -20,7 +20,8 @@ export function createCloudAuth({ passwordHash, origin, now = Date.now, sessionT
   const [, salt, expected] = passwordHash.split('$');
   const sessions = new Map(), attempts = new Map(); let totalAttempts = [], verifying = 0;
   const secure = base.protocol === 'https:';
-  const cookieName = secure ? '__Host-archipel' : 'archipel_session';
+  const cookieName = secure ? '__Host-' + sessionCookie : sessionCookie + '_session';
+  const end = key => { if (sessions.delete(key)) onSessionEnd(key); };
   const cookie = (token, age) => `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? '; Secure' : ''}`;
   const tokenOf = req => (req.headers.cookie ?? '').split(';').map(p => p.trim()).find(p => p.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1) ?? '';
   const headers = res => {
@@ -35,7 +36,7 @@ export function createCloudAuth({ passwordHash, origin, now = Date.now, sessionT
   const authorize = (req, { checkOrigin = true } = {}) => {
     checkRequest(req, checkOrigin);
     const key = digest(tokenOf(req)), session = sessions.get(key), at = now();
-    if (!session || at >= session.expires || at - session.seen >= 30 * 60000) { sessions.delete(key); throw deny(401, 'Connexion requise.'); }
+    if (!session || at >= session.expires || at - session.seen >= 30 * 60000) { end(key); throw deny(401, 'Connexion requise.'); }
     session.seen = at; return { expiresAt: new Date(session.expires).toISOString() };
   };
   const json = (res, status, value) => { headers(res); res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(value)); };
@@ -45,10 +46,16 @@ export function createCloudAuth({ passwordHash, origin, now = Date.now, sessionT
     try { return JSON.parse(text); } catch { throw deny(400, 'JSON invalide.'); }
   };
   return {
-    authorize, headers, origin: base.origin,
+    authorize, checkRequest, headers, origin: base.origin,
+    principal(req) {
+      authorize(req);
+      const id = digest(tokenOf(req));
+      return { id, expires: sessions.get(id).expires };
+    },
     async handle(req, res) {
-      const path = req.url.split('?')[0];
-      if (!path.startsWith('/auth/')) return false;
+      const fullname = req.url.split('?')[0];
+      if (!fullname.startsWith(pathPrefix + '/')) return false;
+      const path = '/auth' + fullname.slice(pathPrefix.length);
       headers(res);
       try {
         checkRequest(req);
@@ -66,8 +73,8 @@ export function createCloudAuth({ passwordHash, origin, now = Date.now, sessionT
           let actual; try { actual = await derive(input.password, salt, 64); } finally { verifying--; }
           if (!timingSafeEqual(actual, Buffer.from(expected, 'hex'))) throw deny(401, 'Identifiants incorrects.');
           attempts.delete(ip);
-          for (const [key, session] of sessions) if (session.expires <= at) sessions.delete(key);
-          if (sessions.size >= 50) sessions.delete(sessions.keys().next().value);
+          for (const [key, session] of sessions) if (session.expires <= at) end(key);
+          if (sessions.size >= 50) end(sessions.keys().next().value);
           const token = randomBytes(32).toString('base64url');
           sessions.set(digest(token), { expires: at + sessionTtlMs, seen: at });
           res.setHeader('set-cookie', cookie(token, Math.floor(sessionTtlMs / 1000)));
@@ -76,7 +83,8 @@ export function createCloudAuth({ passwordHash, origin, now = Date.now, sessionT
         const session = authorize(req);
         if (path === '/auth/session' && req.method === 'GET') json(res, 200, { authenticated: true, ...session });
         else if (['/auth/logout', '/auth/revoke'].includes(path) && req.method === 'POST') {
-          if (path === '/auth/revoke') sessions.clear(); else sessions.delete(digest(tokenOf(req)));
+          if (path === '/auth/revoke') for (const key of sessions.keys()) end(key);
+          else end(digest(tokenOf(req)));
           res.setHeader('set-cookie', cookie('', 0)); json(res, 200, { authenticated: false });
         } else json(res, 404, { error: 'Introuvable.' });
       } catch (e) { req.resume(); json(res, e.status ?? 500, { error: e.status ? e.message : 'Authentification indisponible.' }); }

@@ -150,7 +150,7 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
       const [tasks, status] = await Promise.all([get('/api/comm/tasks'), get('/api/comm/status')]); localDevice = status.device;
       const rows = taskTree(tasks);
       put(box.tasks,
-        h('p', { class: 'note' }, 'Une délégation est une sous-mission : un agent n’en demande une à un collègue que dans les limites de sa fiche (champ « collaborates »), et vous validez ses demandes quand la mission l’exige. Une tâche n’est « terminée » qu’avec un résultat vérifié.'),
+        h('p', { class: 'note' }, 'Une délégation est une sous-mission : un agent n’en demande une à un collègue que dans les limites de sa fiche (champ « collaborates »), et vous validez ses demandes quand la mission l’exige. Une tâche n’est « terminée » qu’avec un résultat enregistré par le Studio ; son niveau de vérification est détaillé dans le résultat, et une exécution réelle n’en garantit pas l’exactitude.'),
         rows.length ? h('ul', { class: 'skill-list' }, rows.map(({ task, level }) => taskRow(task, level))) : h('p', {}, 'Aucune délégation pour le moment.'),
         delegateForm());
     } catch (x) { put(box.tasks, h('p', { class: 'err', role: 'alert' }, x.message)); }
@@ -163,7 +163,7 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
     const detailBtn = h('button', { type: 'button', class: 'comm-detail-btn', onclick: () => detail(t, slot, false) }, 'Détails');
     return h('li', { class: 'skill-row comm-task', 'data-task': t.id, style: `margin-left:${Math.min(level, 3) * 16}px` }, h('div', {},
       h('div', { class: 'skill-chips' }, h('strong', {}, short(t.instruction, 110)), stateChip(t), chip(nameOf(t.assigneeId)), t.model && chip(engineLabel(t)), t.kind === 'consolidation' && chip('Consolidation'), t.withCatalog && chip('Catalogue Shopify (lecture seule)'), (t.withIntegrations ?? []).map((i) => chip(({ dsers: 'DSers direct', track17: '17TRACK', manual_import: 'Import manuel', shopify_admin: 'Shopify Admin' }[i] ?? i) + ' (lecture seule)')), t.budgetUsd != null && chip(`Budget ${(t.spentUsd ?? 0).toFixed(2)} / ${t.budgetUsd.toFixed(2)} $${t.unreportedRuns ? ' (dont estimation)' : ''}`), t.allowWeb && chip('Web en lecture seule')),
-      h('p', { class: 'note' }, [`${t.requestedBy === 'user' ? 'Vous' : nameOf(t.requestedBy)} → ${nameOf(t.assigneeId)}`, `niveau ${t.depth}`, dueLabel(t), attemptsLabel(t), t.verified ? 'résultat vérifié' : ''].filter(Boolean).join(' · ')),
+      h('p', { class: 'note' }, [`${t.requestedBy === 'user' ? 'Vous' : nameOf(t.requestedBy)} → ${nameOf(t.assigneeId)}`, `niveau ${t.depth}`, dueLabel(t), attemptsLabel(t), t.verified ? 'résultat enregistré' : ''].filter(Boolean).join(' · ')),
       t.stateNote && h('p', { class: 'note' }, t.stateNote), slot, err), h('div', { class: 'comm-actions' }, detailBtn, buttons));
   }
   async function detail(t, slot, verifying) {
@@ -178,6 +178,7 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
         h('h4', {}, 'Demande'), h('p', { class: 'memory-body' }, d.task.instruction),
         engineForm(d.task),
         d.task.budgetUsd != null && budgetForm(d.task),
+        d.task.runCap != null && runCapForm(d.task),
         d.dependsOn.length > 0 && [h('h4', {}, 'Attend'), h('ul', {}, d.dependsOn.map((x) => h('li', {}, `${nameOf(x.assigneeId)} — ${short(x.instruction, 80)} (${taskStateLabel(x.state)})`)))],
         h('h4', {}, 'Résultat'),
         r ? [h('p', { class: r.verified ? 'note' : 'err' }, verificationLine(r)), h('pre', { class: 'skill-content', tabindex: '0', 'aria-label': 'Résultat rendu par l’agent' }, r.body),
@@ -201,6 +202,21 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
     return h('form', { class: 'memory-form', onsubmit: async (e) => { e.preventDefault(); err.textContent = ''; try { await send('POST', `/api/comm/tasks/${enc(t.id)}/budget`, { usd: Number(input.value) }); announce('Budget mis à jour'); ui.pollComm?.(); await loadTasks(); } catch (x) { fail(err, x); } } },
       h('p', { class: 'note' }, `Dépensé : ${(t.spentUsd ?? 0).toFixed(2)} $ sur ${t.budgetUsd.toFixed(2)} $ (coût rapporté par Claude Code${t.unreportedRuns ? `, dont ${t.unreportedRuns} exécution(s) sans coût rapporté comptée(s) à 0,25 $ chacune : estimation, pas un coût constaté` : ''}).`),
       h('label', {}, 'Budget de la mission ($)', input), h('button', { type: 'submit' }, 'Modifier le budget'), err);
+  }
+  // Plafond d'exécutions de la mission : nombre de lancements réels (tâches, consolidation, nouveaux essais, réponses), distinct du budget en dollars.
+  function runCapForm(t) {
+    const err = errBox(), input = h('input', { type: 'number', min: '1', max: '40', step: '1', value: String(t.runCap), 'aria-label': 'Nouveau plafond d’exécutions' });
+    return h('form', { class: 'memory-form', onsubmit: async (e) => { e.preventDefault(); err.textContent = ''; try { await send('POST', `/api/comm/tasks/${enc(t.id)}/run-cap`, { runs: Number(input.value) }); announce('Plafond mis à jour'); ui.pollComm?.(); await loadTasks(); } catch (x) { fail(err, x); } } },
+      h('p', { class: 'note' }, `Exécutions réelles : ${t.runsUsed ?? 0} sur ${t.runCap}. Au-delà, plus aucune exécution ne démarre pour cette mission.`),
+      h('label', {}, 'Plafond d’exécutions de la mission', input), h('button', { type: 'submit' }, 'Modifier le plafond'), err);
+  }
+  // Quota local d'Archipel (il protège vos abonnements) : réglable, borné ; ce n'est pas la limite réelle de l'abonnement Claude.
+  function limitsForm(l) {
+    const err = errBox(), out = h('p', { class: 'note', role: 'status' });
+    const day = h('input', { type: 'number', min: '1', max: String(l.ceilings.runsPerDay), step: '1', value: String(l.runsPerDay), 'aria-label': 'Quota quotidien d’exécutions' });
+    const root = h('input', { type: 'number', min: '1', max: String(l.ceilings.runsPerRoot), step: '1', value: String(l.runsPerRoot), 'aria-label': 'Plafond d’exécutions par mission' });
+    return h('form', { class: 'memory-form', onsubmit: async (e) => { e.preventDefault(); err.textContent = ''; try { await send('POST', '/api/comm/limits', { runsPerDay: Number(day.value), runsPerRoot: Number(root.value) }); announce('Plafonds enregistrés'); await loadActivity('Plafonds enregistrés.'); } catch (x) { fail(err, x); } } },
+      h('label', {}, 'Quota quotidien d’exécutions (tâches et réponses)', day), h('label', {}, 'Plafond d’exécutions par mission (défaut)', root), h('button', { type: 'submit' }, 'Enregistrer les plafonds'), out, err);
   }
   function delegateForm() {
     const err = errBox(), out = h('p', { class: 'note', role: 'status' });
@@ -268,14 +284,17 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
   async function loadActivity(msg = '') {
     reload = () => loadActivity();
     try {
-      const [act, usage, runs, status, check, shop, engines] = await Promise.all([get('/api/comm/activity'), get('/api/comm/usage'), get('/api/comm/runs?limit=30'), get('/api/comm/status'), get('/api/comm/check'), get('/api/shop/status').catch(() => null), get('/api/engines').catch(() => null)]);
+      const [act, usage, runs, status, check, shop, engines, limits] = await Promise.all([get('/api/comm/activity'), get('/api/comm/usage'), get('/api/comm/runs?limit=30'), get('/api/comm/status'), get('/api/comm/check'), get('/api/shop/status').catch(() => null), get('/api/engines').catch(() => null), get('/api/comm/limits')]);
       const err = errBox(), out = h('p', { class: 'note', role: 'status' }, msg);
       const sync = h('button', { type: 'button', class: 'primary', onclick: async () => { sync.disabled = true; try { const r = await send('POST', '/api/comm/import'); announce('Journal importé'); await loadActivity(`Journal : ${r.applied} appliqué(s), ${r.superseded} plus ancien(s) conservé(s), ${r.invalid} invalide(s).${r.warnings.length ? ` ${r.warnings.slice(0, 3).join(' ')}` : ''}`); } catch (x) { fail(err, x); sync.disabled = false; } } }, 'Importer le journal des autres ordinateurs');
       put(box.activity,
+        status.scenario === 'fictive' && h('p', { class: 'note', role: 'status' }, 'Mode scénario fictif : base d’essai isolée, aucun web, catalogue Shopify ni intégration ne peut être donné à un agent.'),
         h('h3', {}, 'En ce moment'), h('p', { role: 'status' }, activeText(act.active, nameOf)), act.lastPump?.quota && h('p', { class: 'err' }, 'Quota quotidien atteint : les tâches en file attendent demain.'),
         h('p', { class: 'note' }, `${act.maxActive} agents actifs au maximum à la fois. Claude Code ${status.engines.claudeCode ? 'détecté' : 'non détecté'} · Codex ${status.engines.codexCli ? 'détecté' : 'non détecté'} (« détecté » : présent sur le PC, pas forcément connecté).`),
         shop && shopSection(shop),
         h('h3', {}, 'Coûts et quotas'), h('p', {}, costLine(usage)), usage.byEngine.length > 0 && h('ul', {}, usage.byEngine.map((e) => h('li', {}, engineLine(e)))), h('p', { class: 'note' }, usage.note),
+        h('ul', { class: 'note' }, [usage.accounting.apiEquivalent.note, usage.accounting.billed.note, `Quotas locaux d’Archipel : ${usage.accounting.local.runsPerDay} exécutions par jour, ${usage.accounting.local.runsPerRoot} par mission (réglables ci-dessous ; ils protègent vos abonnements, ils ne les mesurent pas).`, usage.accounting.subscription.note].map((t) => h('li', {}, t))),
+        limitsForm(limits),
         h('h3', {}, 'Quota observé chez le fournisseur'),
         engines?.signals?.length ? h('ul', {}, engines.signals.map((s) => h('li', {}, signalLine(s), s.blocking && h('p', { class: 'err' }, s.blocking),
           s.resumable && confirmBtn('Reprendre…', 'Confirmer la reprise', async () => { await send('POST', '/api/engines/claude/resume', { source: s.source, confirm: true }); announce('Reprise confirmée'); await loadActivity('Reprise confirmée.'); }))))
@@ -314,7 +333,7 @@ export function agentCommTab({ ui, agent, nameOf, openThread, openCenter }) {
           t.lastMessage && h('p', { class: 'memory-excerpt' }, t.lastMessage.body))))) : h('p', {}, 'Aucun fil.'),
         h('h3', {}, `Délégations (${open.length} ouverte${open.length > 1 ? 's' : ''} sur ${tasks.length})`),
         tasks.length ? h('ul', { class: 'skill-list' }, tasks.slice(0, 8).map((t) => h('li', { class: 'skill-row' }, h('div', {}, h('div', { class: 'skill-chips' }, h('strong', {}, short(t.instruction, 80)), h('span', { class: `chip comm-state comm-s-${t.state}` }, taskStateLabel(t.state))),
-          h('p', { class: 'note' }, `${t.assigneeId === agent.id ? `De ${t.requestedBy === 'user' ? 'vous' : nameOf(t.requestedBy)}` : `À ${nameOf(t.assigneeId)}`} · niveau ${t.depth}${t.verified ? ' · résultat vérifié' : ''}`))))) : h('p', {}, 'Aucune délégation.'),
+          h('p', { class: 'note' }, `${t.assigneeId === agent.id ? `De ${t.requestedBy === 'user' ? 'vous' : nameOf(t.requestedBy)}` : `À ${nameOf(t.assigneeId)}`} · niveau ${t.depth}${t.verified ? ' · résultat enregistré' : ''}`))))) : h('p', {}, 'Aucune délégation.'),
         h('div', { class: 'row' }, h('button', { type: 'button', onclick: openCenter }, 'Ouvrir le Comms Center')),
         h('p', { class: 'note' }, 'Les messages et délégations de cet agent viennent d’exécutions réelles ; rien n’est simulé. Il ne contacte jamais un collègue directement : il demande, le Studio contrôle.'));
     } catch (x) { put(root, h('p', { class: 'err', role: 'alert' }, x.message)); }

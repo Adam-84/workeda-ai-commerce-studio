@@ -36,7 +36,7 @@ test('history keeps the recorded cost of a run older than the last two hundred',
     const task = studio.comm.listTasks()[0], olivia = studio.comm.agentOfSlug('olivia');
     const old = studio.comm.startRun({ agentId: olivia, kind: 'task', taskId: task.id });
     studio.comm.endRun(old.id, { state: 'done', costUsd: 0.05, usage: { input: 100, output: 50 } });
-    for (let i = 0; i < 201; i += 1) studio.comm.endRun(studio.comm.startRun({ agentId: olivia, kind: 'reply' }).id, { state: 'done' });
+    for (let i = 0; i < 201; i += 1) studio.comm.endRun(studio.comm.startRun({ agentId: olivia, kind: 'chat' }).id, { state: 'done' });
     const [row] = await (await fetch(`http://127.0.0.1:${app.address().port}/api/automations/history`)).json();
     assert.equal(row.costUsd, 0.05); assert.equal(row.tokens, 150);
   } finally { await new Promise((r) => app.close(r)); studio.close(); }

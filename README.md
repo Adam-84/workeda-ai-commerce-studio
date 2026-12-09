@@ -1,5 +1,7 @@
 # Workeda AI Commerce Studio — MVP local
 
+[Onboarding des agents et missions Workeda](docs/ONBOARDING-WORKEDA.md) · [Référentiel métier Workeda](docs/REFERENTIEL-WORKEDA.md)
+
 Un tableau de bord local pour organiser les départements et agents IA de `workeda.com`, sans prétendre qu’un agent ou un connecteur travaille lorsqu’il ne l’est pas.
 
 ## Ce qui fonctionne maintenant
