@@ -1,0 +1,45 @@
+name: archipel-browser-qualification
+services:
+  browser:
+    build:
+      context: ..
+      dockerfile: deploy/browser-sandbox.Dockerfile
+    image: archipel-browser-qualification:local
+    user: "1000:1000"
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:${ARCHIPEL_CHROMIUM_SECCOMP:?Fournir le chemin du profil seccomp Chromium examiné}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=384m,mode=1777
+    shm_size: 128m
+    pids_limit: 384   # mesuré sous Linux : 1 navigateur ≈ 80 processus et threads, 2 ≈ 160 ; pic 179 avec 2 navigateurs et le Bridge en endurance. 128 empêche le second de démarrer
+    mem_limit: 1536m
+    cpus: 1.5
+    logging: {driver: "none"}
+  sentinel:
+    image: archipel-browser-qualification:local
+    command: ["node", "tools/browser-sandbox-probe.mjs", "--sentinel"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      canary:
+        ipv4_address: "192.0.2.10"
+        ipv6_address: "2001:db8:138::10"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 1s
+      retries: 5
+networks:
+  canary:
+    internal: true
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: "192.0.2.0/24"
+        - subnet: "2001:db8:138::/64"

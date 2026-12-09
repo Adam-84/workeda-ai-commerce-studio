@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { createBrowserAccess } from './browser-access.js';
 import { readFile } from 'node:fs/promises';
 import { existsSync, statSync, realpathSync } from 'node:fs';
 import { join, extname, resolve, sep } from 'node:path';
@@ -25,7 +26,8 @@ const send = (res, status, payload) => { res.writeHead(status, { 'content-type':
 const MAX_BODY = 1e6;
 const body = async (req) => {
   const chunks = []; let bytes = 0;
-  const limit = req.url?.split('?')[0] === '/api/integrations/manual_import/preview' ? 4_000_000 : MAX_BODY;
+  const path = req.url?.split('?')[0];
+  const limit = path?.startsWith('/api/browser/') ? 8192 : path === '/api/integrations/manual_import/preview' ? 4_000_000 : MAX_BODY;
   for await (const chunk of req) { bytes += chunk.length; if (bytes > limit) throw Object.assign(new Error('Corps de requête trop volumineux.'), { status: 413 }); chunks.push(chunk); }
   if (!bytes) return {};
   try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); } catch { throw Object.assign(new Error('Corps JSON invalide.'), { status: 400 }); }
@@ -60,8 +62,9 @@ function assertLocalRequest(req, { checkOrigin = true } = {}) {
   }
 }
 
-export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPresent, runClaude = realClaude, agentFiles: { profiles = [], warnings = [] } = {}, pumpEveryMs = 0, authorizeRequest = assertLocalRequest, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', signalVisible = () => true }) {
+export function createApp({ studio, publicDir, skills, browserManager, browserAuth, browserBridge, accountManager, detect: rawDetect = cliPresent, runClaude = realClaude, agentFiles: { profiles = [], warnings = [] } = {}, pumpEveryMs = 0, authorizeRequest = assertLocalRequest, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', signalVisible = () => true }) {
   const assertLocalWrite = authorizeRequest;
+  let browserAccess;
   // La détection lance un processus synchrone : on garde le résultat quelques secondes.
   const seen = new Map();
   const detect = (command) => {
@@ -386,7 +389,7 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
       ['POST', /^\/api\/automations\/([a-zA-Z0-9-]+)\/run$/, (m,d) => a.manual(m[1],d)]
     );
   }
-  if (comm) orch = createOrchestrator({ studio, profiles: () => profiles, runner: runClaude, memoryFor, pumpEveryMs, canRun, engineReason });
+  if (comm) orch = createOrchestrator({ studio, profiles: () => profiles, runner: runClaude, memoryFor, pumpEveryMs, canRun, engineReason, browserBridge, bridgeUrl: () => 'http://127.0.0.1:' + server.address().port });
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -414,6 +417,59 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
         res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'referrer-policy': 'no-referrer' });
         return res.end('<!doctype html><meta charset="utf-8"><title>Archipel</title><body style="font:16px system-ui;padding:2rem;background:#0b1626;color:#e8eef7"><p>' + esc(msg) + '</p></body>');
       }
+      // Pont agent : identité = jeton d'exécution (jamais le cookie du propriétaire), appelé par le serveur MCP local.
+      const agentCall = /^\/api\/browser\/agent\/(browser_[a-z_]{3,20})$/.exec(url.pathname);
+      if (browserBridge && agentCall && req.method === 'POST') {
+        assertLocalRequest(req);
+        res.setHeader('cache-control', 'no-store');
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) throw Object.assign(new Error('Corps JSON attendu.'), { status: 415 });
+        const token = req.headers['x-archipel-run-token'];
+        const input = await body(req);
+        const outcome = await browserBridge.call(typeof token === 'string' ? token : '', agentCall[1], input.arguments);
+        return send(res, 200, outcome);
+      }
+      if (browserManager && browserAuth && url.pathname.startsWith('/api/browser/')) {
+        browserAccess ??= createBrowserAccess({ engine: browserManager, ...browserAuth,
+          origin: browserAuth.origin ?? 'http://127.0.0.1:' + server.address().port });
+      }
+      if (browserAccess && url.pathname.startsWith('/api/browser/auth/')) {
+        assertLocalRequest(req);
+        if (await browserAccess.auth.handle(req, res)) return;
+      }
+      if (accountManager && req.method === 'POST' && url.pathname === '/api/browser/accounts') {
+        assertLocalRequest(req);
+        res.setHeader('cache-control', 'no-store');
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
+          throw Object.assign(new Error('Le centre de comptes attend un corps JSON.'), { status: 415 });
+        }
+        try {
+          return send(res, 200, await accountManager.command(await body(req), req.headers['x-archipel-owner-key'], browserManager));
+        } catch (problem) {
+          const controlled = Number.isInteger(problem.status);
+          return send(res, controlled ? problem.status : 503, { error: controlled ? problem.message : 'Gestion des comptes indisponible.' });
+        }
+      }
+      if (browserManager && browserAccess && req.method === 'POST' && /^\/api\/browser\/(profiles|overview|session|command|frame|settings|resources|grant|revoke|halt)$/.test(url.pathname)) {
+        assertLocalRequest(req);
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
+          throw Object.assign(new Error('Le moteur attend un corps JSON.'), { status: 415 });
+        }
+        browserAccess.auth.headers(res);
+        const actor = browserAccess.identify(req);
+        const expire = () => res.destroy();
+        actor.signal.addEventListener('abort', expire, { once: true });
+        res.once('close', () => actor.signal.removeEventListener('abort', expire));
+        actor.lease = req.headers['x-archipel-browser-lease'];
+        const result = await browserAccess.dispatch(actor, url.pathname.split('/').at(-1), await body(req));
+        actor.check();
+        if (!res.destroyed && url.pathname === '/api/browser/frame') {
+          // Aperçu binaire : image brute (pas de Base64 dans du JSON), jamais mise en cache. 204 = « même image que celle déjà reçue ».
+          res.writeHead(result.frame ? 200 : 204, { 'cache-control': 'no-store', 'x-archipel-frame-key': result.key, 'x-content-type-options': 'nosniff', ...(result.frame ? { 'content-type': result.mime, 'content-length': result.frame.length } : {}) });
+          return res.end(result.frame ?? undefined);
+        }
+        if (!res.destroyed) return send(res, 200, result);
+        return;
+      }
       const hasBody = req.method === 'POST' || req.method === 'PUT';
       if (MEMORY_PATH.test(url.pathname) || COMM_PATH.test(url.pathname)) assertLocalWrite(req, { checkOrigin: req.method !== 'GET' });
       if (req.method === 'POST' && url.pathname === '/api/messages') assertLocalWrite(req); // enregistrement manuel d'un échange : jamais depuis une autre page web
@@ -432,10 +488,10 @@ export function createApp({ studio, publicDir, skills, detect: rawDetect = cliPr
       // Le script du Service Worker est toujours revalidé : une nouvelle version n'attend jamais le cache HTTP.
       res.writeHead(200, { 'content-type': TYPES[extname(real).toLowerCase()] || 'application/octet-stream', ...(url.pathname === '/sw.js' ? { 'cache-control': 'no-cache' } : {}) });
       res.end(head ? undefined : await readFile(real));
-    } catch (error) { req.resume(); send(res, error.status ?? 400, { error: error.message }); } // corps non lu (refus avant lecture) : vidé
+    } catch (error) { req.resume(); if (!res.destroyed) send(res, error.status ?? 400, { error: error.message }); } // corps non lu (refus avant lecture) : vidé
   });
   server.orchestrator = orch; // server.js le démarre (reprise après arrêt, passage régulier) ; les tests le pilotent à la main
   server.automationRunner = automations ? createAutomationRunner({ studio, canRun }) : null;
-  server.on('close', () => { orch?.stop(); server.automationRunner?.stop(); });
+  server.on('close', () => { orch?.stop(); server.automationRunner?.stop(); browserAccess?.close(); void browserBridge?.halt().catch(() => {}); void Promise.resolve(browserManager?.close()).finally(() => accountManager?.close()).catch(() => {}); });
   return server;
 }

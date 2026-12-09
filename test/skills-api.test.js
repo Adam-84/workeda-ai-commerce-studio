@@ -36,14 +36,15 @@ async function withSkills(fn, { fetchImpl } = {}) {
 
 const good = { name: 'workeda-test-skill', title: 'Skill de test', description: 'Vérifier un point précis avant de répondre. À utiliser pour un test.', body: '## Étapes\n\n1. Lire la demande.\n2. Répondre avec une source.', category: 'qualite', roles: ['test', 'qualité'] };
 
-test('lists the library, categories, sources and stats', () => withSkills(async ({ call }) => {
+test('lists the library, categories, sources and stats', () => withSkills(async ({ call, root }) => {
+  const catalog = JSON.parse(readFileSync(join(root, 'skills', 'catalog.json'), 'utf8'));
   const list = (await call('GET', '/api/skills')).body;
-  assert.equal(list.length, 22);
+  assert.deepEqual(list.map(skill => skill.name).sort(), catalog.skills.map(skill => skill.name).sort());
   assert.ok(list.every((s) => s.tokens > 0 && s.structureOk === true));
   assert.equal((await call('GET', '/api/skills/categories')).body.length, 8);
   assert.ok((await call('GET', '/api/skills/sources')).body.length >= 1);
   const stats = (await call('GET', '/api/skills/stats')).body;
-  assert.equal(stats.active, 22);
+  assert.equal(stats.active, catalog.skills.length);
   assert.equal(stats.maxPreloaded, 4);
   assert.equal(stats.agentsWithSkills, 11);
 }));
@@ -151,13 +152,12 @@ test('assigning rewrites only the skills line of the fiche and respects the limi
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const after = readFileSync(join(root, '.claude', 'agents', 'olivia.md'), 'utf8');
   assert.equal(after.replace(/^skills:.*$/m, '').replace(/\n+/g, '\n'), before.replace(/^skills:.*$/m, '').replace(/\n+/g, '\n'));
-  assert.match(after, /^skills: \[workeda-suivi-missions, workeda-planification, workeda-sources-fiables\]$/m);
+  assert.match(after, /^skills: \[workeda-suivi-missions, workeda-planification, workeda-navigation, workeda-sources-fiables\]$/m);
   assert.ok(existsSync(join(root, '.claude', 'skills', 'workeda-sources-fiables')));
   const mine = (await call('GET', `/api/agents/${olivia}/skills`)).body;
-  assert.equal(mine.preloaded.length, 3);
+  assert.equal(mine.preloaded.length, 4);
   assert.equal(mine.preloadedTokens, mine.preloaded.reduce((t, s) => t + s.tokens, 0));
   assert.ok(!mine.available.some((s) => s.name === 'workeda-sources-fiables'));
-  await call('POST', `/api/agents/${olivia}/skills`, { skill: 'workeda-decision' });
   assert.equal((await call('POST', `/api/agents/${olivia}/skills`, { skill: 'workeda-delegation' })).status, 400, 'plafond de 4');
   assert.equal((await call('GET', '/api/skills/workeda-sources-fiables')).body.agents.some((a) => a.name === 'Olivia'), true);
 }));

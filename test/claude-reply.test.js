@@ -6,12 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { createStudio } from '../src/studio.js';
 import { createApp } from '../src/app.js';
 import { loadAgentFiles } from '../src/agent-files.js';
-import { runClaude, claudeArgs, missionsPrompt, MAX_MISSIONS } from '../src/claude-reply.js';
+import { runClaude, claudeArgs, missionsPrompt, MAX_MISSIONS, runnerEnv } from '../src/claude-reply.js';
 
 // Faux processus pour vérifier la lecture du flux ; l'appel réel est vérifié séparément sur une base temporaire.
-const fakeSpawn = (lines, code = 0) => (command, args) => {
+const fakeSpawn = (lines, code = 0) => (command, args, options) => {
   const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), kill() {} });
-  child.spawned = { command, args };
+  child.spawned = { command, args, options };
   let input = '';
   child.stdin.on('data', (d) => { input += d; });
   child.stdin.on('finish', () => { child.input = input; for (const l of lines) child.stdout.write(JSON.stringify(l) + '\n'); child.stdout.end(); setImmediate(() => child.emit('close', code)); });
@@ -25,6 +25,44 @@ test('claude runs without any tool, MCP server, hook or session file', () => {
   assert.equal(args[args.indexOf('--tools') + 1], '');
   for (const flag of ['-p', '--strict-mcp-config', '--safe-mode', '--disable-slash-commands', '--no-session-persistence']) assert.ok(args.includes(flag), flag);
   assert.ok(!args.includes('--mcp-config'));
+});
+
+const hostEnv = {
+  PATH: '/bin', SystemRoot: 'C:\\Windows', TEMP: '/tmp', USERPROFILE: 'C:\\Users\\x', LANG: 'fr_FR',
+  ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_API_KEY: 'sk-test', CLAUDE_CONFIG_DIR: '/cfg', CLAUDE_CODE_OAUTH_TOKEN: 'tok',
+  CLAUDE_CODE_USER_EMAIL: 'someone@example.test', CLAUDE_CODE_ACCOUNT_UUID: 'uuid', CLAUDE_CODE_ORGANIZATION_UUID: 'org',
+  CLAUDE_CODE_PLUGIN_DIRS: '/mods/a;/mods/b', CLAUDE_CODE_MESSAGING_TOKEN: 'secret', CLAUDE_CODE_MESSAGING_SOCKET: 'sock',
+  CLAUDE_CODE_HOST_SESSION_ID: 'h', CLAUDE_CODE_CHILD_SESSION: '1', CLAUDE_CODE_SIMPLE: '1', CLAUDECODE: '1',
+  CLAUDE_AGENT_SDK_VERSION: '1', MCP_CONNECTION_NONBLOCKING: '1', SOME_STUDIO_SECRET: 'nope', ARCHIPEL_RUN_TOKEN: 'nope', GITHUB_TOKEN: 'nope',
+};
+
+test('runnerEnv keeps only what the CLI needs and drops identity, plugin and host-messaging variables', () => {
+  const env = runnerEnv(hostEnv);
+  for (const k of ['PATH', 'SystemRoot', 'TEMP', 'USERPROFILE', 'LANG', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']) assert.equal(env[k], hostEnv[k], k);
+  for (const k of ['CLAUDE_CODE_USER_EMAIL', 'CLAUDE_CODE_ACCOUNT_UUID', 'CLAUDE_CODE_ORGANIZATION_UUID', 'CLAUDE_CODE_PLUGIN_DIRS', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_MESSAGING_SOCKET',
+    'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SIMPLE', 'CLAUDECODE', 'CLAUDE_AGENT_SDK_VERSION', 'MCP_CONNECTION_NONBLOCKING',
+    'SOME_STUDIO_SECRET', 'ARCHIPEL_RUN_TOKEN', 'GITHUB_TOKEN']) assert.ok(!(k in env), k);
+});
+
+test('runnerEnv never mutates its input and a forbidden name stays out even if allowed by prefix', () => {
+  const before = JSON.stringify(hostEnv);
+  runnerEnv(hostEnv);
+  assert.equal(JSON.stringify(hostEnv), before);
+  assert.ok(!('CLAUDE_CODE_USER_EMAIL' in runnerEnv({ ...hostEnv, ANTHROPIC_CLAUDE_CODE_USER_EMAIL: 'x', CLAUDE_CODE_USER_EMAIL: 'x' })));
+  assert.deepEqual(Object.keys(runnerEnv({})), []);
+});
+
+test('runClaude hands the sanitized environment to the process, not the whole one', async () => {
+  const saved = { e: process.env.CLAUDE_CODE_USER_EMAIL, p: process.env.CLAUDE_CODE_PLUGIN_DIRS };
+  process.env.CLAUDE_CODE_USER_EMAIL = 'leak@example.test'; process.env.CLAUDE_CODE_PLUGIN_DIRS = '/mods/x';
+  try {
+    await runClaude({ model: 'sonnet', system: 's', prompt: 'x', spawn: fakeSpawn([{ type: 'result', subtype: 'success', is_error: false, result: 'ok' }]) });
+    const { env } = fakeSpawn.last.spawned.options;
+    assert.ok(env && typeof env === 'object');
+    assert.ok(!('CLAUDE_CODE_USER_EMAIL' in env) && !('CLAUDE_CODE_PLUGIN_DIRS' in env));
+  } finally {
+    for (const [k, v] of [['CLAUDE_CODE_USER_EMAIL', saved.e], ['CLAUDE_CODE_PLUGIN_DIRS', saved.p]]) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  }
 });
 
 test('streamed text arrives piece by piece and the final result is returned', async () => {

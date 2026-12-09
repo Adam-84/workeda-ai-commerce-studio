@@ -41,7 +41,9 @@ export function guardScenarioDatabase(db) {
 }
 
 // Un scénario n'ouvre aucun accès externe : ni web, ni catalogue, ni intégration, sur aucune tâche.
-export function assertScenarioTask(input) {
-  const bad = [input?.allowWeb && 'recherche web', input?.withCatalog && 'catalogue Shopify', Array.isArray(input?.withIntegrations) && input.withIntegrations.length && 'intégrations'].filter(Boolean);
+// `browser` : navigateur Archipel fictif activé (pages inventées servies en mémoire). « allowWeb » ne donne alors jamais le web réel : l'orchestrateur n'accorde
+// aucun outil WebSearch/WebFetch en scénario, seulement les outils browser_* du pont, contrôlés côté serveur.
+export function assertScenarioTask(input, { browser = false } = {}) {
+  const bad = [input?.allowWeb && !browser && 'recherche web', input?.withCatalog && 'catalogue Shopify', Array.isArray(input?.withIntegrations) && input.withIntegrations.length && 'intégrations'].filter(Boolean);
   if (bad.length) throw Object.assign(new Error(`Mode scénario fictif : ${bad.join(', ')} refusé(s). Un essai fictif n’utilise aucune donnée ni aucun accès extérieur.`), { status: 403 });
 }

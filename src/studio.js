@@ -429,7 +429,7 @@ export function createStudio(filename = 'data/workeda.db', options = {}) {
   };
   // Communication entre agents : tables à part, chaque tâche déléguée est une mission (moteur existant), le journal voyage avec git.
   api.engines = createEngineStore(db, { clock: options.clock, emit });
-  api.comm = createCommStore(db, { scenario: fictive ? 'fictive' : null, journalDir: options.commJournalDir ?? null, device: memory.device, memory, emit, backup: memory.backup, clock: options.clock, engines: api.engines, missions: { create: (m) => api.createMission(m), setState: (id, st) => api.setMissionState(id, st) } });
+  api.comm = createCommStore(db, { scenario: fictive ? 'fictive' : null, fictiveBrowser: fictive && options.fictiveBrowser === true, journalDir: options.commJournalDir ?? null, device: memory.device, memory, emit, backup: memory.backup, clock: options.clock, engines: api.engines, missions: { create: (m) => api.createMission(m), setState: (id, st) => api.setMissionState(id, st) } });
   // Catalogue Shopify : relevés datés en LECTURE SEULE (le connecteur n'a aucune écriture). Injectable pour les tests ; sans jeton, pages publiques.
   let connector = fictive ? null : options.shopConnector; if (connector === undefined) { try { connector = createShopConnector({ env: options.env ?? process.env, ...(options.shopFetch ? { fetchImpl: options.shopFetch } : {}) }); } catch { connector = null; } }
   api.shop = createShopStore(db, { connector, clock: options.clock });

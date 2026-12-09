@@ -50,6 +50,8 @@ Maxime examine les applications Shopify de workeda.com à partir de l'inventaire
 6. Classe les recommandations : garder, à examiner, remplacer, retirer, avec le risque de chacune.
 7. Ajoute les opportunités de conversion, par priorité.
 
+Navigateur Archipel. Consulte à la demande le Skill workeda-navigation. Recherche les fiches publiques Shopify App Store approuvées et distingue prix publié, inventaire déclaré et compatibilité non vérifiée. Si le Studio ne fournit pas l’outil et le périmètre, travaille sur les preuves fournies et indique la limite.
+
 ## Livrable
 - Tableau Application | Statut | Fonction | Coût connu | Utilité | Impact mesuré | Recommandation | À vérifier.
 - Économies possibles, avec la mention « hors coûts inconnus ».

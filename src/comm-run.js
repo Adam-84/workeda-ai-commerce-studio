@@ -4,7 +4,12 @@
 //   - un agent ne contacte personne directement : il demande, le Studio contrôle (droits de sa fiche, profondeur, doublons, quotas) ;
 //   - tout ce qui vient d'un autre agent, d'un message ou du web est cadré comme donnée non fiable ;
 //   - un résultat n'est « vérifié » que si le Studio le constate (outils réellement appelés), jamais sur parole.
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { runClaude as realClaude, fichePrompt, systemPrompt } from './claude-reply.js';
+import { MCP_SERVER, TOOL_NAMES, mcpName } from './browser-bridge-tools.js';
 import { scrubContacts } from './catalog-privacy.js';
 import { checkModel, mismatchText, signalReason } from './engines.js';
 import { catalogPrompt } from './shop-readonly.js';
@@ -21,9 +26,22 @@ const refusalOf = (observed, engine) => (observed?.quota ?? []).filter((s) => s.
 const runState = (refusal, observed) => (refusal && observed.cost == null && !observed.usage && !observed.models.length ? 'refused' : 'error');
 
 const NOT_SHARED = '[Résultat issu de données DSers/17TRACK/imports/Shopify Admin : non transmis (accès différent ou tâche qui lit le web).]';
-export function createOrchestrator({ studio, profiles = () => [], runner = realClaude, memoryFor = () => '', maxActive = LIMITS.maxActive, pumpEveryMs = 0, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '' } = {}) {
+const MCP_SCRIPT = fileURLToPath(new URL('../tools/browser-mcp-server.mjs', import.meta.url));
+// Scénario fictif : un souvenir proposé reste identifié comme simulation (étiquettes + mention dans le texte) et ne vise jamais l'entreprise ni un département.
+const SIMULATION_NOTE = '[SIMULATION Archipel : données fictives]';
+export const markFictive = (drafts) => drafts.map((d) => ({
+  ...d,
+  level: d.level === 'company' || d.level === 'department' ? 'mission' : d.level,
+  body: typeof d.body === 'string' && !/simulation|fictif/i.test(d.body) ? `${SIMULATION_NOTE} ${d.body}` : d.body,
+  tags: [...new Set([...(Array.isArray(d.tags) ? d.tags.filter((t) => typeof t === 'string') : []), 'simulation', 'fictif'])].slice(0, 10)
+}));
+
+export function createOrchestrator({ studio, profiles = () => [], runner = realClaude, memoryFor = () => '', maxActive = LIMITS.maxActive, pumpEveryMs = 0, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', browserBridge = null, bridgeUrl = () => '' } = {}) {
   const comm = studio.comm;
   const fictive = comm.scenario === 'fictive'; // essai fictif : aucun web, catalogue ni intégration, même si une tâche en base les réclamait
+  // Navigateur Archipel : uniquement en simulation, pour une tâche dont le propriétaire a autorisé la lecture web, chez un agent formé à la navigation.
+  // Le web ne s'étend jamais par délégation (comm.createTask) : même garantie pour le navigateur.
+  const usesBrowser = (task, profile) => Boolean(browserBridge) && fictive && task.allowWeb && (profile?.skills ?? []).includes('workeda-navigation');
   const active = new Map();      // clé d'exécution → { agentId, runId, taskId, threadId, kind, startedAt }
   const inflight = new Set();
   let pumping = false, timer = null, lastPump = { at: null, quota: false };
@@ -40,6 +58,8 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
   const participants = (t) => [...new Set([...t.members])];
   // Le résultat d'une tâche revient à l'agent qui l'a demandée ; une tâche demandée par le propriétaire n'a pas de destinataire agent.
   const asker = (task) => (task.requestedBy !== 'user' && task.requestedBy !== task.assigneeId ? [task.requestedBy] : []);
+  // Une mission qui touche une donnée privée (catalogue, DSers, 17TRACK…), même par une autre tâche, ne partage jamais un navigateur : le moteur ne la met pas en mode mutualisé.
+  const missionHoldsPrivateData = (task) => Boolean(task.withCatalog) || (task.withIntegrations ?? []).length > 0 || (Boolean(task.missionId) && comm.listTasks({ missionId: task.missionId }).some((t) => Boolean(t.withCatalog) || (t.withIntegrations ?? []).length > 0));
   const privateMission = (missionId) => Boolean(missionId) && comm.listTasks({ missionId }).some((t) => t.requestedBy !== 'user' && (t.withIntegrations ?? []).length);
 
   // --- tâches --------------------------------------------------------------------------------------------------------------------------------------
@@ -59,6 +79,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     // Messages réellement présents dans le prompt (fil récent, résultats des tâches attendues, demande elle-même) : seuls ceux-là seront accusés.
     const included = new Set([...shown.map((m) => m.id), ...visible.filter((m) => (m.kind === 'result' && task.dependsOn.includes(m.taskId)) || (m.kind === 'delegation' && m.taskId === task.id)).map((m) => m.id)]);
     const web = task.allowWeb && !fictive ? webToolsOf(profile) : [];
+    const browser = usesBrowser(task, profile);
     const withCatalog = task.withCatalog && !fictive;
     const catalog = withCatalog ? studio.shop?.latest() ?? null : null;
     // Intégrations (DSers, 17TRACK) : accès vérifié ICI, côté serveur, agent par agent ; relevés déjà en cache (aucun appel réseau, aucun quota consommé).
@@ -73,11 +94,11 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     const recentSafe = recent.map((m) => (!mayRead(m.integrations) ? { ...m, body: NOT_SHARED } : m));
     const canDelegate = !task.automationKey && task.depth < LIMITS.maxDepth && task.kind !== 'consolidation';
     // Une exécution qui lit le web ne reçoit pas la mémoire : une page piégée ne doit pas pouvoir la lui faire exfiltrer.
-    const memoryText = web.length ? '' : scrubContacts(memoryFor(participants(thread), { missionId: task.missionId, query: `${mission?.title ?? ''} ${task.instruction}` }));
+    const memoryText = web.length || browser ? '' : scrubContacts(memoryFor(participants(thread), { missionId: task.missionId, query: `${mission?.title ?? ''} ${task.instruction}` }));
     const peers = canDelegate ? roster().filter((a) => a.id !== task.assigneeId && mayDelegate(profile, a.slug)) : [];
     return {
-      web, included, provided: [...(withCatalog ? (catalog?.sourceUrls ?? []) : []), ...(ints?.provided ?? [])],
-      system: taskSystemPrompt(fichePrompt(profile), { name: me.name, role: me.role, department: me.department, web: web.length > 0, canDelegate, catalog: withCatalog, integrations: wantsInts }),
+      web, browser, included, provided: [...(withCatalog ? (catalog?.sourceUrls ?? []) : []), ...(ints?.provided ?? [])],
+      system: taskSystemPrompt(fichePrompt(profile), { name: me.name, role: me.role, department: me.department, web: web.length > 0, browser, canDelegate, catalog: withCatalog, integrations: wantsInts }),
       // Nettoyer les textes libres séparément : seuls les blocs réellement projetés conservent leurs identifiants typés.
       prompt: scrubContacts(taskPrompt({ task, requester, deps: depsSafe, thread: recentSafe, memoryText, catalogText: withCatalog ? catalogPrompt(catalog) : '', integrationsText: '', roster: peers, web: web.length > 0, canDelegate, mission })) + (ints?.text || intsNote ? `\n\n${ints?.text || intsNote}` : '')
     };
@@ -96,7 +117,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
       const target = resolveAgent(d.to, everyone);
       if (!target) { out.rejected.push(`« ${d.to} » : agent inconnu ou ambigu.`); continue; }
       if (!mayDelegate(profile, target.slug)) { out.rejected.push(`${target.name} : non autorisé par la fiche de ${comm.nameOf(task.assigneeId)} (champ « collaborates »).`); continue; }
-      const hasWeb = webToolsOf(profileOf(target.id)).length > 0;
+      const hasWeb = webToolsOf(profileOf(target.id)).length > 0 || usesBrowser({ allowWeb: true }, profileOf(target.id));
       // Données DSers/17TRACK/imports/Shopify Admin : jamais déléguées à un agent sans accès ni vers une tâche qui lit le web (l'instruction écrite par l'agent pourrait en contenir).
       if ((task.withIntegrations ?? []).length) {
         const missing = task.withIntegrations.filter((i) => !studio.integrations?.store.hasGrant(i, target.slug));
@@ -138,9 +159,26 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
       const inbox = comm.pendingFor(agentId, task.threadId).filter((id) => built.included.has(id));
       for (const id of inbox) comm.markDelivery(id, agentId, 'received');
       const seen = observeTools(); seen.state.provided = built.provided;
-      let text;
-      try { text = await runner({ model: engine.model, system: built.system, prompt: built.prompt, tools: built.web, onEvent: seen.feed, timeoutMs: built.web.length ? LIMITS.webTimeoutMs : LIMITS.taskTimeoutMs }); }
-      catch (e) { return fail(task, run, e, inbox, seen.state); }
+      let text, browserDir = null;
+      const closeBrowser = async () => {
+        if (!built.browser) return;
+        const summary = await browserBridge.release(run.id, 'run_end').catch(() => null);
+        for (const url of browserBridge.visited(run.id)) if (!seen.state.fetched.includes(url)) seen.state.fetched.push(url); // consultations constatées par le Studio, jamais déclarées par le modèle
+        seen.state.browser = summary;
+        if (browserDir) { await rm(browserDir, { recursive: true, force: true }).catch(() => {}); browserDir = null; }
+      };
+      try {
+        let mcp = null;
+        if (built.browser) {
+          const grant = browserBridge.issue({ agent: profile.slug, missionId: task.missionId, runId: run.id, label: studio.getMission(task.missionId)?.title ?? '', ttlMs: LIMITS.taskTimeoutMs + 30_000, priority: studio.getMission(task.missionId)?.priority, sensitive: missionHoldsPrivateData(task) });
+          browserDir = await mkdtemp(join(tmpdir(), 'archipel-mcp-'));
+          const config = join(browserDir, 'mcp.json');
+          await writeFile(config, JSON.stringify({ mcpServers: { [MCP_SERVER]: { type: 'stdio', command: process.execPath, args: [MCP_SCRIPT], env: { ARCHIPEL_BRIDGE_URL: bridgeUrl(), ARCHIPEL_RUN_TOKEN: grant.token } } } }), { mode: 0o600 });
+          mcp = { config, allowed: TOOL_NAMES.map(mcpName) };
+        }
+        text = await runner({ model: engine.model, system: built.system, prompt: built.prompt, tools: built.web, ...(mcp ? { mcp } : {}), onEvent: seen.feed, timeoutMs: built.web.length || built.browser ? LIMITS.webTimeoutMs : LIMITS.taskTimeoutMs });
+      } catch (e) { await closeBrowser(); return fail(task, run, e, inbox, seen.state); }
+      await closeBrowser();
       const ended = comm.endRun(run.id, { state: 'done', costUsd: seen.state.cost, usage: seen.state.usage, models: seen.state.models, quota: seen.state.quota });
       succeed(task, ended, text, seen.state, inbox);
     } catch (e) {
@@ -188,7 +226,9 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     const judged = evaluateResult({ task, parsed, observed, deps });
     // Le propriétaire a approuvé un moteur précis : la réponse d'un autre modèle n'est jamais « vérifiée » d'office.
     const check = checkModel(run.model, observed.models);
-    const verdict = check.status === 'mismatch' ? { ...judged, verified: false, level: 'none', verification: `${mismatchText(check)} ${judged.verification}` } : judged;
+    const base = check.status === 'mismatch' ? { ...judged, verified: false, level: 'none', verification: `${mismatchText(check)} ${judged.verification}` } : judged;
+    // Pages fictives du Browser Engine : une consultation constatée est une SIMULATION, jamais la preuve d'un fait réel.
+    const verdict = observed.browser ? { ...base, verification: `[SIMULATION Archipel : pages fictives, aucun fait réel] ${base.verification}${observed.browser.used?.flagged ? ` ${observed.browser.used.flagged} contenu(s) suspect(s) de page signalé(s) et ignoré(s).` : ''}` } : base;
     if (!parsed.report.trim()) { comm.setTaskState(task.id, 'failed', 'Réponse sans résultat exploitable.'); setActivity(agentId, 'blocked', 'Réponse vide'); return; }
     const result = comm.recordResult(task.id, { agentId, runId: run.id, summary: parsed.summary, body: parsed.report, sources: verdict.sources, observed: { fetched: observed.fetched, searched: observed.searched, found: observed.found.slice(0, 40), provided: observed.provided ?? [] }, verified: verdict.verified, level: verdict.level, verification: verdict.verification });
     const delegations = applyDelegations(task, parsed, run);
@@ -201,7 +241,9 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     if (delegations.reused.length) lines.push(`Demandes déjà existantes ou résultats réutilisés : ${delegations.reused.map((t) => comm.nameOf(t.assigneeId)).join(', ')}.`);
     if (delegations.rejected.length) lines.push(`Demandes refusées : ${delegations.rejected.join(' ')}`);
     if (lines.length) comm.postMessage(task.threadId, { kind: 'system', body: lines.join('\n'), taskId: task.id }, { type: 'system' });
-    if (parsed.memory.length && !(task.withIntegrations ?? []).length && studio.memory) { try { const r = studio.memory.propose(agentId, parsed.memory, { missionId: task.missionId }); if (r.created?.length) comm.postMessage(task.threadId, { kind: 'proposal', to: [], body: `${comm.nameOf(agentId)} propose ${r.created.length} souvenir(s) à valider dans le Memory Center (rien n'est enregistré avant votre accord).`, taskId: task.id }, by); } catch { /* proposition refusée : sans effet sur la tâche */ } }
+    if (parsed.memory.length && !(task.withIntegrations ?? []).length && studio.memory) { try { const r = studio.memory.propose(agentId, fictive ? markFictive(parsed.memory) : parsed.memory, { missionId: task.missionId }); if (r.created?.length) comm.postMessage(task.threadId, { kind: 'proposal', to: [], body: `${comm.nameOf(agentId)} propose ${r.created.length} souvenir(s) à valider dans le Memory Center (rien n'est enregistré avant votre accord).`, taskId: task.id }, by);
+      // Une proposition écartée n'est jamais perdue en silence : le propriétaire voit pourquoi (raison seule, jamais le contenu, qui peut être un secret).
+      if (r.skipped?.length) comm.postMessage(task.threadId, { kind: 'system', body: `${r.skipped.length} proposition(s) de souvenir de ${comm.nameOf(agentId)} écartée(s) : ${r.skipped.map((s) => `n°${s.index + 1} — ${s.reason}`).join(' ; ')}`.slice(0, 1500), taskId: task.id }, { type: 'system' }); } catch { /* proposition refusée : sans effet sur la tâche */ } }
     for (const id of inbox) comm.markDelivery(id, agentId, 'processed');
     setActivity(agentId, 'idle', `Tâche ${verdict.verified ? 'terminée' : 'à vérifier'}`);
   }

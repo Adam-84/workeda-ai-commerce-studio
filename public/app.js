@@ -14,6 +14,8 @@ import { agentSkillsTab, skillsCenter } from './skills-ui.js';
 import { agentMemoryTab, memoryCenter } from './memory-ui.js';
 import { agentCommTab, commCenter } from './comm-ui.js';
 import { integrationsCenter } from './integrations-ui.js';
+import { accountCenter } from './account-center.js';
+import { browserCenter } from './browser-center.js';
 import { automationCenter } from './automation-ui.js';
 import { homeView, teamView, missionsView, moreView, alertsView, startAlerts } from './hq-ui.js';
 import { missionsTab } from './missions.js';
@@ -297,7 +299,7 @@ loadUserSprites();
 
 // ---------- fenêtres contextuelles ----------
 const pop = $('#pop'); let current = null;
-const PANELS = ['agent', 'skills', 'memory', 'comm', 'integrations', 'automations', 'home', 'team', 'missions', 'more', 'alerts']; // espaces de travail ancrés à droite (plein écran sur mobile)
+const PANELS = ['accounts', 'browser', 'agent', 'skills', 'memory', 'comm', 'integrations', 'automations', 'home', 'team', 'missions', 'more', 'alerts']; // espaces de travail ancrés à droite (plein écran sur mobile)
 const markNav = () => document.querySelectorAll('#mobile-nav button').forEach((b) => b.setAttribute('aria-current', String(!pop.hidden && current?.kind === b.dataset.nav)));
 const anchorEl = () => current && overlay.querySelector(`[data-key="${current.key}"]`);
 function positionPop() {
@@ -312,12 +314,13 @@ function positionPop() {
 let closeHook = null; // l'éditeur d'île y met l'annulation de son aperçu non enregistré
 let liveDraft = null; // { id, get } tant que le formulaire de personnalisation est ouvert
 const runCloseHook = () => { const f = closeHook; closeHook = null; liveDraft = null; f?.(); };
-export function close(restore = true) { runCloseHook(); if (pop.hidden) return; const key = current?.key; pop.hidden = true; current = null; markNav(); announce('Fenêtre fermée'); if (restore && key) (key.startsWith('skills:') ? $('#skills-btn') : key.startsWith('memory:') ? $('#memory-btn') : key.startsWith('comm:') ? $('#comm-btn') : key.startsWith('integrations:') ? $('#integrations-btn') : key.startsWith('automations:') ? $('#automations-btn') : /^(home|team|missions|more|alerts):/.test(key) ? $(matchMedia('(max-width: 700px)').matches ? `#mobile-nav [data-nav="${key.split(':')[0]}"]` : '#home-btn') : overlay.querySelector(`[data-key="${key}"]`))?.focus(); }
+export function close(restore = true) { runCloseHook(); if (pop.hidden) return; const key = current?.key; pop.hidden = true; current = null; markNav(); announce('Fenêtre fermée'); if (restore && key) (key.startsWith('browser:') ? $(matchMedia('(max-width: 700px)').matches ? '#mobile-nav [data-nav="more"]' : '#browser-btn') : key.startsWith('skills:') ? $('#skills-btn') : key.startsWith('memory:') ? $('#memory-btn') : key.startsWith('comm:') ? $('#comm-btn') : key.startsWith('integrations:') ? $('#integrations-btn') : key.startsWith('automations:') ? $('#automations-btn') : /^(home|team|missions|more|alerts):/.test(key) ? $(matchMedia('(max-width: 700px)').matches ? `#mobile-nav [data-nav="${key.split(':')[0]}"]` : '#home-btn') : overlay.querySelector(`[data-key="${key}"]`))?.focus(); }
 export function show(kind, id, opts = {}) {
   runCloseHook();
   const key = opts.recruit ? `plot:${id}` : `${kind}:${id}`; current = { kind, id, key };
   pop.classList.toggle('agent-panel', PANELS.includes(kind));
-  const view = { island: islandView, agent: agentView, hub: hubView, skills: skillsView, memory: memoryView, comm: commView, integrations: integrationsView, automations: automationsView, ...HQ }[kind](id, opts);
+  pop.classList.toggle('browser-panel', kind === 'browser');
+  const view = { accounts: accountsView, browser: browsersView, island: islandView, agent: agentView, hub: hubView, skills: skillsView, memory: memoryView, comm: commView, integrations: integrationsView, automations: automationsView, ...HQ }[kind](id, opts);
   pop.replaceChildren(h('button', { class: 'x', type: 'button', 'aria-label': 'Fermer', onclick: () => close() }, '×'), view);
   pop.scrollTop = 0; pop.hidden = false; positionPop(); pop.focus(); markNav(); announce(`${pop.querySelector('h2')?.textContent ?? ''} ouvert`);
 }
@@ -467,8 +470,8 @@ function profileBlock(p) {
 }
 function agentView(id, opts = {}) {
   const a = state.agents.find((x) => x.id === id), d = deptOf(a.department_id);
-  let conversation = null;
-  const leave = () => { conversation?.destroy(); conversation = null; };
+  let conversation = null, leaveBrowser = null;
+  const leave = () => { conversation?.destroy(); conversation = null; leaveBrowser?.(); leaveBrowser = null; };
   closeHook = leave;
   const defs = [
     { label: 'Discussion', render: () => { conversation = createConversation({ agent: a, agents: state.agents, get, send, announce, replies: state.profiles.has(a.id) }); return conversation.el; }, leave },
@@ -478,6 +481,9 @@ function agentView(id, opts = {}) {
     { label: 'Skills', render: () => agentSkillsTab({ ui: UI, agent: a, openSkill: (name) => show('skills', 'library', { skill: name }) }) },
     { label: 'Memory', render: () => agentMemoryTab({ ui: UI, agent: a, ref: agentRef(a), openItem: (itemId) => show('memory', 'center', { item: itemId }) }) },
     { label: 'Comms', render: () => agentCommTab({ ui: UI, agent: a, nameOf: (id) => state.agents.find((x) => x.id === id)?.name ?? 'Agent', openThread: (threadId) => show('comm', 'center', { thread: threadId }), openCenter: () => show('comm', 'center') }) },
+    { label: 'Navigateur', render: () => state.profiles.has(a.id)
+      ? browserCenter({ h, profiles: [...state.profiles.values()], profile: state.profiles.get(a.id).slug, onLeave: fn => { leaveBrowser = fn; } })
+      : h('p', {}, 'Aucun profil navigateur pour cet agent.'), leave },
     { label: 'Activité', render: () => TABS.Journal(a) }
   ];
   const selected = opts.tab === 'Messages' ? 'Discussion' : opts.tab === 'Journal' ? 'Activité' : opts.tab;
@@ -516,6 +522,8 @@ function memoryView(_id, opts = {}) {
   return memoryCenter({ ui: UI, agents: state.agents, departments: state.departments.map((d) => d.name), missions: state.missions, refOf: agentRef, initial: opts.item ?? null });
 }
 function automationsView() { return automationCenter({ ui: UI, setLeave: (fn) => { closeHook = fn; }, openMission: async (id) => { const t = await send('POST', '/api/comm/threads', { kind: 'mission', missionId: id }); show('comm', 'center', { thread: t.id }); } }); }
+function accountsView() { return accountCenter({ h, profiles: [...state.profiles.values()], onLeave: fn => { closeHook = fn; } }); }
+function browsersView() { return browserCenter({ h, profiles: [...state.profiles.values()], onLeave: fn => { closeHook = fn; }, openAccounts: () => show('accounts', 'center') }); }
 function integrationsView() { return integrationsCenter({ ui: UI, setLeave: (fn) => { closeHook = fn; } }); }
 function commView(_id, opts = {}) {
   return commCenter({ ui: UI, agents: state.agents, departments: state.departments.map((d) => d.name), missions: state.missions, profiles: state.profiles, openMemory: (item) => show('memory', 'center', { item }), setLeave: (fn) => { closeHook = fn; }, initial: opts });
@@ -530,6 +538,8 @@ const HQ = {
   more: () => moreView({ ui: UI, entries: [
     ['Bureau des agents', 'La carte de l’archipel, départements et recrutement.', () => close(false)],
     ['Memory', 'Connaissances et souvenirs à valider.', () => openCenter('memory')],
+    ['Comptes navigateur', 'Connexions privées, domaines autorisés et journal des accès.', () => show('accounts', 'center')],
+    ['Navigateurs', 'Sessions, aperçus et contrôle manuel.', () => show('browser', 'center')],
     ['Automations', 'Calendriers, déclencheurs et historique.', () => openCenter('automations')],
     ['Intégrations et applications Shopify', 'Sources en lecture seule et inventaire des applications.', () => openCenter('integrations')],
     ['Skills', 'Compétences des agents.', () => openCenter('skills')],
@@ -575,6 +585,7 @@ $('#skills-btn').addEventListener('click', () => (current?.kind === 'skills' ? c
 $('#memory-btn').addEventListener('click', () => (current?.kind === 'memory' ? close() : show('memory', 'center')));
 $('#comm-btn').addEventListener('click', () => (current?.kind === 'comm' ? close() : show('comm', 'center')));
 $('#automations-btn').addEventListener('click', () => (current?.kind === 'automations' ? close() : show('automations', 'center')));
+$('#browser-btn').addEventListener('click', () => (current?.kind === 'browser' ? close() : show('browser', 'center')));
 $('#integrations-btn').addEventListener('click', () => (current?.kind === 'integrations' ? close() : show('integrations', 'center')));
 setInterval(() => { if (!document.hidden) pollComm(); }, 4000); pollComm();
 $('#settings-btn').addEventListener('click', toggleSettings); $('#phase-pill').addEventListener('click', toggleSettings);

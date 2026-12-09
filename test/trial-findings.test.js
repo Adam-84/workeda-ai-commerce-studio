@@ -49,3 +49,13 @@ test('« exécution réelle » n’est plus présentée comme « Vérifié » : 
   assert.match(verificationLine({ verified: true, level: 'observed', verification: '2 source(s)' }), /^Vérifié · Sources confirmées/);
   assert.match(verificationLine({ verified: false, level: 'none', verification: 'x' }), /^Non vérifié/);
 });
+
+// Constat du scénario D (13.8 bis, 9 décembre 2026) : le prompt ne décrivait pas le format d'un souvenir proposé ;
+// l'agent a deviné des noms de champs et le Studio a écarté ses 4 propositions (« Le titre : obligatoire »).
+test('le prompt décrit le format d’un souvenir proposé et interdit secrets, règles et consignes', () => {
+  const p = taskPrompt({ task: baseTask, requester: { type: 'user' }, mission: { title: 'M' } });
+  for (const field of ['title', 'body', 'kind', 'nature', 'level', 'sources']) assert.match(p, new RegExp(`"${field}"`), `champ « ${field} » décrit`);
+  assert.match(p, /fact\|hypothesis\|proposal/);
+  assert.match(p, /jamais de secret/i);
+  assert.match(p, /décision appartient au propriétaire/i);
+});

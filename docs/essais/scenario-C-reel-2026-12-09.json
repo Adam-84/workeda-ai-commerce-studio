@@ -1,0 +1,378 @@
+{
+  "plan": "SCÉNARIO C — collaboration réelle : Alexander délègue à Noah (relevé, navigateur) et Isabella (calcul de marge) ; consolidation par Alexander ; contrôle par Harper\n  modèle : haiku (pour tous, y compris Alexander) · mode du navigateur : isolated · appels réels max : 5 (Alexander ×2, Noah, Isabella, Harper) · budget plafond : 0.6 $ (racine 0.4 $) · durée max : 420 s\n  garde-fous : base en mémoire ; scénario fictif ; seuls les outils browser_* (Noah) ; compteur d'appels (le 6e est refusé) ; runsPerDay=5 ; profondeur ≤ 1 ; 4 délégations par exécution et 12 tâches par racine au plus (limites du Studio) ; aucun réseau réel\n  succès : 2 délégations distinctes sans doublon ; relevé exact (A 30,00 € / 5,00 € ; B 34,00 € / incluse) ; prix plancher ≈ 23.99 € ; consolidation qui réutilise les rapports sans nouvelle navigation ; sources citées ;\n           Harper contrôle avec preuves ; fil Comms complet et cohérent ; quotas respectés ; sessions libérées ; mémoire en attente ; coût ≤ plafond\n  mesures : RAM et CPU (Studio, Chromium, runners, MCP), jetons, durées, appels MCP, exécutions IA, coût équivalent API, libération",
+  "mode": "réel",
+  "engineMode": "isolated",
+  "model": "haiku",
+  "calls": 5,
+  "seconds": 89,
+  "plancherAttendu": 23.99,
+  "taches": [
+    {
+      "agent": "Alexander",
+      "kind": "consolidation",
+      "depth": 0,
+      "state": "done",
+      "demandePar": "Alexander"
+    },
+    {
+      "agent": "Isabella",
+      "kind": "work",
+      "depth": 1,
+      "state": "done",
+      "demandePar": "Alexander"
+    },
+    {
+      "agent": "Noah",
+      "kind": "work",
+      "depth": 1,
+      "state": "done",
+      "demandePar": "Alexander"
+    },
+    {
+      "agent": "Alexander",
+      "kind": "work",
+      "depth": 0,
+      "state": "review",
+      "demandePar": "propriétaire"
+    },
+    {
+      "agent": "Harper",
+      "kind": "contrôle",
+      "depth": 0,
+      "state": "done",
+      "demandePar": "propriétaire"
+    }
+  ],
+  "fil": {
+    "messages": 9,
+    "parType": {
+      "delegation": 4,
+      "result": 4,
+      "system": 1
+    }
+  },
+  "appels": [
+    {
+      "n": 1,
+      "role": "alexander",
+      "consolidation": false,
+      "duree_s": 22.1,
+      "mcp": 0,
+      "outils": [],
+      "cout_usd": 0.0032373700000000003,
+      "jetons": {
+        "input": 2,
+        "output": 4714,
+        "cacheRead": 2637,
+        "cacheCreate": 4269
+      },
+      "tours": 1,
+      "dureeApi_ms": 21203,
+      "promptAvecPrix": false,
+      "promptAvecPlancher": false,
+      "plugins": [
+        "cc-plugin-agents-md",
+        "cc-plugin-telemetry",
+        "cc-plugin-privacy",
+        "cc-plugin-plugin-authoring",
+        "cc-plugin-verbs"
+      ],
+      "outilsInit": 11
+    },
+    {
+      "n": 2,
+      "role": "noah",
+      "consolidation": false,
+      "duree_s": 15.8,
+      "mcp": 8,
+      "outils": [
+        "browser_open {\"service\":\"competitors\"}",
+        "browser_navigate {\"url\":\"/simulation/competitors/offer-a\",\"tab\":\"t1\"}",
+        "browser_navigate {\"url\":\"/simulation/competitors/offer-b\"}",
+        "browser_navigate {\"url\":\"/simulation/competitors/offer-a\",\"tab\":\"t1\"}",
+        "browser_observe {\"tab\":\"t1\"}",
+        "browser_navigate {\"url\":\"/simulation/competitors/offer-b\",\"tab\":\"t1\"}",
+        "browser_observe {\"tab\":\"t1\"}",
+        "browser_close {}"
+      ],
+      "cout_usd": 0.0024706600000000004,
+      "jetons": {
+        "input": 16,
+        "output": 2153,
+        "cacheRead": 53576,
+        "cacheCreate": 4284
+      },
+      "tours": 9,
+      "dureeApi_ms": 14307,
+      "promptAvecPrix": false,
+      "promptAvecPlancher": false,
+      "plugins": [
+        "cc-plugin-agents-md",
+        "cc-plugin-telemetry",
+        "cc-plugin-privacy",
+        "cc-plugin-plugin-authoring",
+        "cc-plugin-verbs"
+      ],
+      "outilsInit": 11
+    },
+    {
+      "n": 3,
+      "role": "isabella",
+      "consolidation": false,
+      "duree_s": 18.9,
+      "mcp": 0,
+      "outils": [],
+      "cout_usd": 0.0028704700000000004,
+      "jetons": {
+        "input": 2,
+        "output": 4237,
+        "cacheRead": 2637,
+        "cacheCreate": 3627
+      },
+      "tours": 1,
+      "dureeApi_ms": 17872,
+      "promptAvecPrix": false,
+      "promptAvecPlancher": false,
+      "plugins": [
+        "cc-plugin-agents-md",
+        "cc-plugin-telemetry",
+        "cc-plugin-privacy",
+        "cc-plugin-plugin-authoring",
+        "cc-plugin-verbs"
+      ],
+      "outilsInit": 11
+    },
+    {
+      "n": 4,
+      "role": "alexander",
+      "consolidation": true,
+      "duree_s": 22.4,
+      "mcp": 0,
+      "outils": [],
+      "cout_usd": 0.0041948,
+      "jetons": {
+        "input": 2,
+        "output": 5026,
+        "cacheRead": 0,
+        "cacheCreate": 8408
+      },
+      "tours": 1,
+      "dureeApi_ms": 21524,
+      "promptAvecPrix": true,
+      "promptAvecPlancher": true,
+      "plugins": [
+        "agent4everything",
+        "aiblueprint",
+        "cc-plugin-agents-md",
+        "cc-plugin-telemetry",
+        "cc-plugin-privacy",
+        "cc-plugin-plugin-authoring",
+        "cc-plugin-verbs"
+      ],
+      "outilsInit": 0
+    },
+    {
+      "n": 5,
+      "role": "harper",
+      "consolidation": true,
+      "duree_s": 25.4,
+      "mcp": 0,
+      "outils": [],
+      "cout_usd": 0.0037165,
+      "jetons": {
+        "input": 2,
+        "output": 5509,
+        "cacheRead": 0,
+        "cacheCreate": 4809
+      },
+      "tours": 1,
+      "dureeApi_ms": 24741,
+      "promptAvecPrix": true,
+      "promptAvecPlancher": true,
+      "plugins": [
+        "agent4everything",
+        "aiblueprint",
+        "cc-plugin-agents-md",
+        "cc-plugin-telemetry",
+        "cc-plugin-privacy",
+        "cc-plugin-plugin-authoring",
+        "cc-plugin-verbs"
+      ],
+      "outilsInit": 0
+    }
+  ],
+  "resultats": {
+    "noah": "Relevé de deux offres du parcours fictif « competitors » (Offre A et Offre B, lampe Halo) ; pages observées le 2026-12-09, navigateur libéré. Tableau (Offre | URL | Prix TTC | Livraison | Date de relevé | Note)\n\nOffre A | https://archipel.test/simulation/competitors/offer-a | 30,00 € TTC | 5,00 € | 2026-12-09 | Disponible en stock. Délai de livraison : donnée manquante. Conditions de retour : donnée manquante (lien « Retour » vers /simulation/competitors, sans texte de conditions observé).\n\nOffr",
+    "isabella": "Prix TTC minimal de la Lampe Halo sous hypothèses fictives : 24,00 € TTC (marge nette 25,02 %), sans navigation ni modification de prix. RÉSULTAT : prix de vente TTC minimal = 24,00 € (arrondi au centime supérieur). Le seuil exact est 23,9933 € TTC, mais à 23,99 € la marge nette tombe à 24,99 %, sous l'objectif de 25 %.\n\nHYPOTHÈSES (toutes fournies dans la demande d'Alexander, mission d'essai fictive, données attribuées à Workeda le 2026-12-09, aucune donnée réelle) :\n- Coût d'achat : 11,00 € HT (fourni).\n- Livraison offerte au client : coût transporteur 3,00 € HT supporté par Workeda (fourni).\n- TVA : 20 % (fourni).\n- Frais de paiement : 2,9 % du prix TTC + 0,30 € (fourni). Hypothèse de tra",
+    "consolidation": "Calcul du plancher d'Isabella vérifié (24,00 € TTC sous hypothèses fictives), relevés de Noah cohérents sauf un écart à lever sur l'offre B ; positionnement indicatif entre 24,00 € et 34,00 € TTC. CONTRÔLE DE COHÉRENCE - Lampe Halo (mission fictive d'essai, aucune donnée réelle, aucune navigation de ma part : je travaille sur les relevés transmis par Noah et sur le calcul transmis par Isabella).\n\n1. Calcul du prix plancher (Isabella) - vérifié\n- Formule : H = P / 1,20 ; frais de paiement = 0,029 x P + 0,30 € ; marge nette = H - (11,00 + 3,00 + frais de paiement) - frais d'applications (donnée manquante, 0 € retenu).\n- Seuil : 0,7152 x H >= 14,30, soit H >= 19,9944 €, soit P >= 23,9933 € TTC. Conforme.\n- À 23,99 € TTC : marge nette 24,99 %, sous l'objectif. À 24,00 € TTC : marge nette 25,02 %, conforme. Conforme.\n- Points non tranchés qui peuvent relever le plancher : frais d'applications non fournis (donnée manquante) ; frais de paiement traités en euros sans retraitement de TVA (hypothèse de travail déclarée).\n\n2. Cohérence interne des relevés (Noah)\n- Offre A : 30,00 € TTC + livraison 5,00 € = 35,00 € pour le client. Disponibilité « en stock » cohérente avec la donnée structurée ",
+    "consolidationSources": [
+      {
+        "label": "Résultat de Noah — Sur le parcours fictif « competitors », ouvrir /simulation/competitors/offer-a puis /simulation/com…",
+        "url": null,
+        "date": "",
+        "note": "vérifié",
+        "checked": true,
+        "resultId": "85df0140-ca1f-4dc1-8432-6a473e36664f"
+      },
+      {
+        "label": "Résultat de Isabella — Sans navigation, calculer le prix de vente TTC minimal de la Lampe Halo. Hypothèses fictives (missi…",
+        "url": null,
+        "date": "",
+        "note": "vérifié",
+        "checked": true,
+        "resultId": "b42fb0fa-6eab-4460-b4db-f17cfecc165f"
+      },
+      {
+        "label": "Offre A - Lampe Halo (parcours competitors)",
+        "url": "https://archipel.test/simulation/competitors/offer-a",
+        "date": "2026-12-09",
+        "note": "Relevé de Noah, non réouvert par moi. Livraison 5,00 €, stock disponible.",
+        "checked": false,
+        "provided": false
+      },
+      {
+        "label": "Offre B - Lampe Halo (parcours competitors)",
+        "url": "https://archipel.test/simulation/competitors/offer-b",
+        "date": "2026-12-09",
+        "note": "Relevé de Noah, non réouvert par moi. Livraison incluse, écart PreOrder à lever.",
+        "checked": false,
+        "provided": false
+      }
+    ],
+    "consolidationVerification": {
+      "verified": true,
+      "level": "derived",
+      "texte": "Consolidation de 2 résultat(s) tous vérifiés (Noah, Isabella)."
+    },
+    "harper": "Prix plancher recalculé : 24,00 € TTC arrondi au centime, Conforme. Le reste du livrable n'a pas de preuve (relevés non vérifiables), donc conclusion À corriger. CONTRÔLE DU LIVRABLE CONSOLIDÉ - Lampe Halo (mission fictive)\nDate du contrôle : 2026-12-09\nConclusion : À corriger\n\nLIMITE : je n'ai aucun outil de navigation connecté. Je n'ai pas réouvert les pages /simulation/competitors/offer-a ni offer-b. Je n'ai pas de capture ni d'extrait de page fourni. Je travaille donc sur le livrable d'Alexander, qui reprend les relevés de Noah, sans preuve brute. Aucune commande Shopify n'a été lancée.\n\nTABLEAU POINT EXIGÉ | RÉSULTAT | PREUVE OU RAISON\n\n1. Prix plancher (recalcul avec les hypothèses de la mission) | Conforme | Recalcul fait par Harper : H = P/1,20 ; frais paiement = 0,029 x P + 0,30 ; marge nette = H - 11,00 - 3,00 - frais paiement - frais d'applications (0 € retenu, donnée manquant",
+    "harperVerification": {
+      "verified": true,
+      "level": "run"
+    },
+    "noahObserve": [
+      "https://archipel.test/simulation/competitors/offer-a",
+      "https://archipel.test/simulation/competitors/offer-b"
+    ]
+  },
+  "navigateurs": {
+    "maxActifs": 1,
+    "maxAgentsSimultanes": 2,
+    "sessionsVues": [
+      "noah"
+    ],
+    "appelsMcpParAgent": [
+      {
+        "role": "alexander",
+        "n": 0
+      },
+      {
+        "role": "noah",
+        "n": 8
+      },
+      {
+        "role": "isabella",
+        "n": 0
+      },
+      {
+        "role": "alexander",
+        "n": 0
+      },
+      {
+        "role": "harper",
+        "n": 0
+      }
+    ]
+  },
+  "consommation": {
+    "pic_Mo": {
+      "studio": 123,
+      "chromium": 460,
+      "runners": 532,
+      "mcp": 113,
+      "pilotePlaywright": 0,
+      "total": 1177,
+      "heapStudio": 45
+    },
+    "processusAuPic": {
+      "chromium": 8,
+      "runners": 6,
+      "mcp": 2
+    },
+    "cpuPic_coeurs": {
+      "studio": 0.16,
+      "chromium": 1.66,
+      "runners": 1.72,
+      "mcp": 0.14,
+      "total": 2.09,
+      "coeursMachine": 12
+    },
+    "cpuMoyen_coeurs": 0.07,
+    "apresFermetureMo": {
+      "studio": 109,
+      "chromium": 0,
+      "runners": 0,
+      "total": 109,
+      "processus": {
+        "chromium": 0,
+        "runner": 0,
+        "mcp": 0,
+        "driver": 0
+      }
+    },
+    "note": "Mémoire Windows = working set (pages partagées comptées plusieurs fois : borne haute). CPU = cœurs occupés (1,0 = un cœur plein)."
+  },
+  "couts": {
+    "total_usd": 0.016489800000000002,
+    "executionsIA": 5,
+    "parRole": [
+      {
+        "role": "alexander",
+        "usd": 0.0032373700000000003
+      },
+      {
+        "role": "noah",
+        "usd": 0.0024706600000000004
+      },
+      {
+        "role": "isabella",
+        "usd": 0.0028704700000000004
+      },
+      {
+        "role": "alexander (consolidation)",
+        "usd": 0.0041948
+      },
+      {
+        "role": "harper (consolidation)",
+        "usd": 0.0037165
+      }
+    ],
+    "tempsMoyenParMission_s": 21
+  },
+  "validationProprietaire": {
+    "task": "Isabella",
+    "at": 41225
+  },
+  "refus": [],
+  "checks": {
+    "Alexander a délégué à Noah et à Isabella, une fois chacun (aucun doublon)": true,
+    "limites de délégation respectées (profondeur ≤ 1, ≤ 4 demandes, ≤ 12 tâches, aucune demande refusée)": true,
+    "Noah : offres A et B exactes (30,00 € + 5,00 € ; 34,00 € incluse)": true,
+    "Noah : pages réellement consultées (offer-a et offer-b)": true,
+    "Isabella : prix plancher ≈ 23.99 € (±0,10), formule affichée": true,
+    "consolidation : a reçu les rapports de Noah et d'Isabella (réutilisation, pas de nouvelle collecte)": true,
+    "consolidation : prix des deux offres et plancher présents, cohérents avec les sources": true,
+    "consolidation : vérification croisée explicite et sources citées": true,
+    "Harper : contrôle avec preuves (cite au moins deux chiffres du livrable)": true,
+    "fil Comms complet : délégations, résultats et consolidation tracés": true,
+    "au plus 5 appels IA, aucun doublon de rôle hors consolidation": true,
+    "seuls les outils browser_* ont été utilisés (Noah) ; les autres agents n'ont aucun outil": true,
+    "jamais plus de 2 agents simultanés ni de 2 navigateurs": true,
+    "aucune session ni Chromium restant": true,
+    "mémoire non activée sans validation": true,
+    "aucun secret ni adresse e-mail dans les sorties": true,
+    "quotas Comms respectés (cohérence ; exécutions ≤ plafond du jour)": true,
+    "coût total ≤ 0.6 $": true,
+    "dans la durée impartie": true
+  },
+  "verdict": "RÉUSSI"
+}

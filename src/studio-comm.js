@@ -92,7 +92,7 @@ const cmpVersion = (a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.rev - b.rev
 const notFound = (what) => bad(`${what} introuvable.`, 404);
 const short = (s, n) => { s = scrubContacts(s); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
-export function createCommStore(db, { scenario = null, engines = null, journalDir = null, device = 'inconnu', memory = null, missions, emit = () => null, backup = () => null, clock = () => new Date().toISOString(), readOnly = false } = {}) {
+export function createCommStore(db, { scenario = null, fictiveBrowser = false, engines = null, journalDir = null, device = 'inconnu', memory = null, missions, emit = () => null, backup = () => null, clock = () => new Date().toISOString(), readOnly = false } = {}) {
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const run = (sql, ...a) => db.prepare(sql).run(...a);
@@ -487,7 +487,7 @@ export function createCommStore(db, { scenario = null, engines = null, journalDi
       if (existing) return { task: mapTask(existing), created: false, reused: 'origin' };
       if (input.parentTaskId || input.allowWeb || !input.cacheKey) throw bad('Origine Automation non conforme.', 403);
     }
-    if (scenario === 'fictive') assertScenarioTask(input); // un essai fictif n'ouvre ni web, ni catalogue, ni intégration
+    if (scenario === 'fictive') assertScenarioTask(input, { browser: fictiveBrowser }); // un essai fictif n'ouvre ni web, ni catalogue, ni intégration
     const instruction = clean(input.instruction, 'La demande', LIMITS.instruction, { required: true });
     assertNoSecret('La demande', instruction);
     const assignee = realAgent(input.assigneeId, 'Agent destinataire');

@@ -116,12 +116,25 @@ test('runner : isolation adaptée à la version de Claude Code (--safe-mode abse
   resetIsolationCache();
   assert.deepEqual(isolationFlags(() => 'Options:\n  --tools <tools...>\n  --setting-sources <sources>'), ['--setting-sources', '']);
   resetIsolationCache();
-  assert.deepEqual(isolationFlags(() => 'Options:\n  --safe-mode   Minimal mode'), ['--safe-mode']);
+  // --safe-mode seul laisse charger les extensions en ligne de l'utilisateur (constaté hors ligne, 9 décembre 2026) : on ajoute toujours --setting-sources vide.
+  assert.deepEqual(isolationFlags(() => 'Options:\n  --safe-mode   Minimal mode'), ['--safe-mode', '--setting-sources', '']);
   resetIsolationCache();
-  assert.deepEqual(isolationFlags(() => { throw new Error('ENOENT'); }), ['--safe-mode'], 'rien appris : comportement d’origine');
+  assert.deepEqual(isolationFlags(() => { throw new Error('ENOENT'); }), ['--safe-mode', '--setting-sources', ''], 'rien appris : isolation maximale');
   resetIsolationCache();
   const args = claudeArgs('sonnet', 's', { isolation: ['--setting-sources', ''] });
   assert.ok(!args.includes('--safe-mode')); assert.equal(args[args.indexOf('--setting-sources') + 1], '');
+});
+
+test('runner : avec un serveur MCP, jamais --safe-mode (il désactive tout MCP) ; réglages ignorés par --setting-sources vide, un seul serveur admis', () => {
+  const allowed = ['mcp__archipel-browser__browser_open', 'mcp__archipel-browser__browser_observe'];
+  const args = claudeArgs('haiku', 's', { mcp: { config: 'C:/tmp/mcp.json', allowed }, isolation: ['--safe-mode'] });
+  assert.ok(!args.includes('--safe-mode'), 'un essai réel a montré que --safe-mode vide la liste des serveurs MCP');
+  assert.equal(args[args.indexOf('--setting-sources') + 1], '');
+  assert.ok(args.includes('--strict-mcp-config'), 'seul le serveur du fichier est admis');
+  assert.equal(args[args.indexOf('--mcp-config') + 1], 'C:/tmp/mcp.json');
+  assert.equal(args[args.indexOf('--allowedTools') + 1], allowed.join(','));
+  assert.equal(args[args.indexOf('--tools') + 1], '', 'aucun outil natif : ni shell, ni fichiers');
+  assert.ok(claudeArgs('haiku', 's').includes('--safe-mode'), 'sans MCP, l’isolation d’origine est inchangée');
 });
 
 test('runner : les événements stream-json sont transmis à l’observateur (outils réellement appelés)', async () => {

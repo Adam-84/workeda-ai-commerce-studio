@@ -22,3 +22,7 @@ Extrait de code avec chemin, valeur calculée, sortie de commande. Une capture n
 
 ## Livrable
 Tableau Critère | Résultat | Preuve | Correction proposée, et la liste de ce qui n'a pas pu être vérifié.
+
+## Détection d'erreurs en lecture
+- Note l'URL, la frame ou l'étape, les préconditions, l'action, le résultat attendu et le résultat réel. Distingue chargement incomplet, permission refusée, délai expiré, erreur fonctionnelle et problème d'accessibilité.
+- Un snapshot peut montrer un libellé absent ou un message d'erreur. Il ne prouve pas à lui seul un contraste correct, un comportement clavier complet ou une conformité WCAG.

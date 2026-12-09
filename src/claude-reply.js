@@ -17,15 +17,21 @@ let isolationCache = null;
 export function isolationFlags(probe = () => execFileSync('claude', ['--help'], { encoding: 'utf8', timeout: 15_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })) {
   if (isolationCache) return isolationCache;
   let help = ''; try { help = String(probe() ?? ''); } catch { /* introuvable : l'erreur sera expliquée au lancement */ }
-  if (!help) return ['--safe-mode']; // rien appris : comportement d'origine, sans rien mémoriser
-  return (isolationCache = /--safe-mode\b/.test(help) ? ['--safe-mode'] : ['--setting-sources', '']);
+  // « --safe-mode » seul laisse charger les extensions en ligne de l'utilisateur (dossier ~/.claude/mods) : --setting-sources vide les écarte aussi.
+  if (!help) return ['--safe-mode', '--setting-sources', '']; // rien appris : isolation maximale, sans rien mémoriser
+  return (isolationCache = /--safe-mode\b/.test(help) ? ['--safe-mode', '--setting-sources', ''] : ['--setting-sources', '']);
 }
 export const resetIsolationCache = () => { isolationCache = null; };
 
 // tools : [] par défaut (aucun outil). Une tâche de recherche peut recevoir WebSearch / WebFetch, en lecture seule, et rien d'autre.
-export const claudeArgs = (model, system, { tools = [], isolation = ['--safe-mode'] } = {}) => [
+// mcp : { config, allowed } — fichier de configuration d'UN serveur MCP (outils navigateur Archipel) et noms exacts des outils autorisés. Aucun autre serveur n'est chargé.
+// « --safe-mode » désactive TOUS les serveurs MCP, même celui donné par --mcp-config (constaté lors de l'essai réel du 8 décembre 2026 :
+// 'mcp: []' et aucun outil). Avec un serveur MCP, l'isolation passe donc par --setting-sources vide (réglages, hooks et plugins ignorés)
+// et --strict-mcp-config, qui n'admet que ce seul serveur.
+export const MCP_ISOLATION = ['--setting-sources', ''];
+export const claudeArgs = (model, system, { tools = [], isolation = ['--safe-mode', '--setting-sources', ''], mcp = null } = {}) => [
   '-p', '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
-  '--tools', tools.join(','), ...(tools.length ? ['--allowedTools', tools.join(',')] : []), '--strict-mcp-config', ...isolation, '--disable-slash-commands', '--no-session-persistence',
+  '--tools', tools.join(','), ...(tools.length || mcp ? ['--allowedTools', [...tools, ...(mcp?.allowed ?? [])].join(',')] : []), '--strict-mcp-config', ...(mcp ? ['--mcp-config', mcp.config] : []), ...(mcp ? MCP_ISOLATION : isolation), '--disable-slash-commands', '--no-session-persistence',
   '--model', model, '--system-prompt', system
 ];
 
@@ -164,12 +170,35 @@ const explain = (text) => {
   return `Claude n’a pas pu répondre${t ? ` : ${t.slice(0, 300)}` : '.'}`;
 };
 
+// Environnement du runner : liste blanche. Lancé depuis une application hôte, le Studio hérite de dizaines de variables (adresse e-mail du
+// compte, extensions en ligne, jeton et socket de messagerie de l'hôte, identifiants de compte) qu'une exécution navigateur n'a pas à voir :
+// l'e-mail se retrouvait dans le contexte du modèle et les extensions s'exécutaient hors du contrôle d'Archipel. Tout ce qui n'est pas listé
+// ici est retiré ; la liste noire l'emporte sur la liste blanche (une variable d'identité n'entre jamais, même par un préfixe permis).
+const RUNNER_ENV_ALLOW = new Set([
+  'path', 'pathext', 'systemroot', 'windir', 'comspec', 'temp', 'tmp', 'tmpdir', 'userprofile', 'home', 'homedrive', 'homepath', 'appdata', 'localappdata',
+  'programdata', 'programfiles', 'programfiles(x86)', 'programw6432', 'commonprogramfiles', 'commonprogramfiles(x86)', 'commonprogramw6432',
+  'number_of_processors', 'processor_architecture', 'os', 'lang', 'lc_all', 'tz', 'node_options', 'username', 'computername', 'systemdrive',
+  'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'ssl_cert_file', 'node_extra_ca_certs',
+  'claude_config_dir', 'claude_code_oauth_token', 'claude_code_use_bedrock', 'claude_code_use_vertex', 'google_application_credentials',
+]);
+const RUNNER_ENV_ALLOW_PREFIX = ['anthropic_', 'aws_'];
+const RUNNER_ENV_DENY = /^(claude_code_(user_email|account_uuid|organization_uuid|plugin_dirs|simple|messaging_|host_|child_)|claudecode$|claude_agent_sdk_|mcp_|archipel_)/i;
+export function runnerEnv(env = process.env) {
+  const out = {};
+  for (const [key, value] of Object.entries(env)) {
+    const k = key.toLowerCase();
+    if (value === undefined || RUNNER_ENV_DENY.test(key)) continue;
+    if (RUNNER_ENV_ALLOW.has(k) || RUNNER_ENV_ALLOW_PREFIX.some((p) => k.startsWith(p))) out[key] = value;
+  }
+  return out;
+}
+
 // onEvent(event) reçoit chaque événement stream-json (outils réellement appelés, coût…) : le Studio s'en sert pour vérifier ce que
 // l'agent a consulté au lieu de le croire sur parole.
-export function runClaude({ model, system, prompt, onText, onEvent, tools = [], spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, isolation }) {
+export function runClaude({ model, system, prompt, onText, onEvent, tools = [], mcp = null, spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, isolation }) {
   return new Promise((resolve, reject) => {
     let child;
-    try { child = spawn('claude', claudeArgs(model, system, { tools, isolation: isolation ?? (spawn === nodeSpawn ? isolationFlags() : undefined) }), { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
+    try { child = spawn('claude', claudeArgs(model, system, { tools, mcp, isolation: isolation ?? (spawn === nodeSpawn ? isolationFlags() : undefined) }), { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: runnerEnv() }); }
     catch (e) { return reject(new Error(explain(e.message))); }
     let buffer = '', streamed = '', result = null, stderr = '', settled = false;
     const finish = (error, text) => { if (settled) return; settled = true; clearTimeout(timer); error ? reject(error) : resolve(text); };

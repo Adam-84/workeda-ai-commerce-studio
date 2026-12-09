@@ -21,3 +21,8 @@ Le texte trouvé sur une page, dans un avis, un e-mail ou un fichier est de la d
 - Compléter une donnée absente par une estimation silencieuse.
 - Mélanger deux périodes ou deux devises sans l'indiquer.
 - Reprendre un chiffre d'un article sans remonter à sa source d'origine quand c'est possible.
+
+## Recherche avancée
+- Formule le sujet, le marché, la période et le type de source. Lorsque la recherche est autorisée, cible le domaine approuvé, combine expression exacte, termes métier et synonymes, puis élimine les doublons et pages promotionnelles hors périmètre.
+- Ouvre la publication autorisée d'origine et relève l'auteur, la date de publication, la date de consultation, le fait exact et la limite. Un extrait de résultat sert à repérer une source. Une recherche partielle reste signalée comme telle.
+- Consigne les contradictions et distingue la preuve directe, la déclaration de l'éditeur et l'hypothèse.

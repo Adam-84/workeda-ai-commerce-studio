@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStudio } from './studio.js';
@@ -11,7 +11,7 @@ await mkdir(dirname(dbFile), { recursive: true });
 const root = fileURLToPath(new URL('..', import.meta.url));
 // Mémoire des agents : la base est locale, le journal memory/journal/<appareil>.jsonl voyage avec git (synchro entre PC).
 const scenario = process.env.WORKEDA_SCENARIO === 'fictive' ? 'fictive' : undefined; // essai avec données inventées : base vide hors dépôt, aucun accès extérieur
-const studio = createStudio(dbFile, { scenario, memoryJournalDir: process.env.WORKEDA_MEMORY_JOURNAL || join(root, 'memory', 'journal'), commJournalDir: process.env.WORKEDA_COMM_JOURNAL || join(root, 'comm', 'journal') });
+const studio = createStudio(dbFile, { scenario, fictiveBrowser: scenario === 'fictive' && process.env.ARCHIPEL_BROWSER_ENGINE === '1' && process.env.ARCHIPEL_AGENT_BROWSER === '1', memoryJournalDir: process.env.WORKEDA_MEMORY_JOURNAL || join(root, 'memory', 'journal'), commJournalDir: process.env.WORKEDA_COMM_JOURNAL || join(root, 'comm', 'journal') });
 const memorySync = studio.memory.importJournal();
 if (memorySync.applied) console.log(`Mémoire : ${memorySync.applied} changement(s) reçu(s) d'un autre ordinateur.`);
 for (const w of memorySync.warnings) console.warn(`Mémoire : ${w}`);
@@ -37,7 +37,37 @@ const drift = boot.drift;
 if (!drift.inSync || drift.conflict.length) console.warn(`Skills : copies Claude Code / Codex à régénérer (« npm run skills:sync »), ${drift.missing.length} absente(s), ${drift.outdated.length} périmée(s), ${drift.conflict.length} dossier(s) non géré(s).`);
 
 const port = Number(process.env.PORT || 4318);
-const server = createApp({ studio, skills, publicDir: fileURLToPath(new URL('../public', import.meta.url)), agentFiles: { profiles: loaded.profiles, warnings }, pumpEveryMs: 5000 });
+const accountsRequested = scenario === 'fictive' && process.env.ARCHIPEL_ACCOUNTS === '1';
+const accountManager = accountsRequested
+  ? (await import('./browser-accounts.js')).createBrowserAccounts({
+    filename: join(dirname(dbFile), 'browser-accounts.sqlite'),
+    profiles: loaded.profiles.map(profile => profile.slug),
+    ownerKey: (await readFile(process.env.ARCHIPEL_ACCOUNTS_OWNER_KEY_FILE, 'utf8')).trim()
+  })
+  : undefined;
+let browserAuth;
+if (scenario === 'fictive' && process.env.ARCHIPEL_BROWSER_ENGINE === '1') {
+  try {
+    const passwordHash = (await readFile(process.env.ARCHIPEL_BROWSER_PASSWORD_HASH_FILE, 'utf8')).trim();
+    if (!/^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/.test(passwordHash)) throw new Error();
+    browserAuth = { passwordHash, origin: process.env.ARCHIPEL_BROWSER_ORIGIN };
+  } catch {
+    console.warn('Browser Center désactivé : empreinte du propriétaire indisponible ou invalide.');
+  }
+}
+const browserManager = browserAuth
+  ? (await import('./browser-engine.js')).createBrowserManager({
+    profiles: loaded.profiles.map(profile => profile.slug),
+    browserChannel: process.env.ARCHIPEL_BROWSER_CHANNEL || undefined,
+    profileStore: accountManager?.navigation
+  })
+  : undefined;
+// Un coffre de comptes fictifs peut rester disponible avec sa propre clé lorsque le Browser Center est désactivé.
+// Pont agent : désactivé par défaut. Jamais sans Browser Engine, ni hors scénario fictif.
+const browserBridge = browserManager && process.env.ARCHIPEL_AGENT_BROWSER === '1'
+  ? (await import('./browser-bridge.js')).createBrowserBridge({ engine: browserManager, authorizeRun: ({ runId }) => studio.comm?.getRun?.(runId)?.state === 'running' })
+  : undefined;
+const server = createApp({ studio, skills, browserManager, browserAuth, browserBridge, accountManager, publicDir: fileURLToPath(new URL('../public', import.meta.url)), agentFiles: { profiles: loaded.profiles, warnings }, pumpEveryMs: 5000 });
 server.on('error', (e) => {
   if (e.code !== 'EADDRINUSE') throw e;
   console.error(`Le port ${port} est déjà utilisé : le studio tourne peut-être déjà. Fermez l'autre fenêtre ou choisissez un autre port avec PORT.`);
