@@ -44,7 +44,7 @@ jobs:
       - name: Interdire tout appel réel à un modèle (leurre « claude »)
         run: |
           mkdir -p "$RUNNER_TEMP/decoy"
-          printf '#!/bin/sh\necho "APPEL claude : $*" >> "$RUNNER_TEMP/claude-calls.log"\necho "appel réel à claude interdit en CI" >&2\nexit 97\n' > "$RUNNER_TEMP/decoy/claude"
+          printf '#!/bin/sh\ncase "$1" in --help|--version|-v) exit 0;; esac\necho "APPEL claude : $*" >> "$RUNNER_TEMP/claude-calls.log"\necho "appel réel à claude interdit en CI" >&2\nexit 97\n' > "$RUNNER_TEMP/decoy/claude"
           chmod +x "$RUNNER_TEMP/decoy/claude"
           echo "$RUNNER_TEMP/decoy" >> "$GITHUB_PATH"
           : > "$RUNNER_TEMP/claude-calls.log"
@@ -106,7 +106,7 @@ jobs:
       - name: Interdire tout appel réel à un modèle (leurre « claude »)
         run: |
           mkdir -p "$RUNNER_TEMP/decoy"
-          printf '#!/bin/sh\necho "APPEL claude : $*" >> "$RUNNER_TEMP/claude-calls.log"\nexit 97\n' > "$RUNNER_TEMP/decoy/claude"
+          printf '#!/bin/sh\ncase "$1" in --help|--version|-v) exit 0;; esac\necho "APPEL claude : $*" >> "$RUNNER_TEMP/claude-calls.log"\nexit 97\n' > "$RUNNER_TEMP/decoy/claude"
           chmod +x "$RUNNER_TEMP/decoy/claude"
           echo "$RUNNER_TEMP/decoy" >> "$GITHUB_PATH"
           : > "$RUNNER_TEMP/claude-calls.log"
@@ -140,6 +140,10 @@ jobs:
     name: Contrôles statiques Docker (sans lancer de conteneur)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Valeurs factices : seul le format des fichiers compose est vérifié (aucun conteneur n'est lancé).
+      ARCHIPEL_CHROMIUM_SECCOMP: ${{ github.workspace }}/deploy/chromium-seccomp.json
+      ARCHIPEL_PASSWORD_HASH_HOST_FILE: ${{ github.workspace }}/package.json
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -152,9 +156,6 @@ jobs:
       - name: Sources des COPY présentes (y compris le Dockerfile du bac à sable), profil seccomp lisible
         run: node .github/scripts/docker-static.mjs
       - name: Syntaxe des fichiers compose
-        env:
-          ARCHIPEL_CHROMIUM_SECCOMP: ${{ github.workspace }}/deploy/chromium-seccomp.json
-          ARCHIPEL_PASSWORD_HASH_HOST_FILE: ${{ github.workspace }}/package.json   # valeur factice : seul le format est vérifié
         run: |
           docker compose -f deploy/compose.yaml config --quiet
           docker compose -f deploy/browser-sandbox.compose.yaml config --quiet
