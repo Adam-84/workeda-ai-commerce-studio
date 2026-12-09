@@ -1,5 +1,7 @@
 # Phase 13.7 ter — Suivi de reprise (Linux Qualification & Agent Browser Bridge)
 
+> **Mise à jour du 9 décembre 2026 (finalisation de la PR n° 25)** : cette PR est ouverte en brouillon, la revue indépendante est terminée (`docs/REVUE-PR-25.md`), l'arrêt d'urgence (F6) est corrigé, la CI Linux est verte (813 tests). Les mentions plus bas « rien n'est commité, poussé ni fusionné », « 730/730 », « 761/761 » ou « en attente du propriétaire » décrivent l'état au moment de leur rédaction. **Seul chiffre à jour : 813/813 avec Chrome.** Il reste : validation du propriétaire, puis la Phase 14 (`docs/PHASE-14-PLAN.md`, sections 7 et 8).
+
 Fichier de reprise pour une autre session. Mis à jour au fil du travail. Worktree : `%USERPROFILE%\.codex\worktrees\browser-engine\workeda-ai-commerce-studio`, branche `feat/browser-engine`, base `2c38415`. **Rien n'est commité, poussé ni fusionné** . **Mise à jour du 9 décembre 2026 (après 13.8 bis)** : les Phases 12 et 13 sont commitées localement (voir le tableau « Phase 13.8 bis » ci-dessous) et la Phase 12 est fusionnée localement dans `feat/browser-engine` ; toujours aucun push ni déploiement. Les phrases « rien n'est commité » des sections plus anciennes décrivent l'état au moment de leur rédaction.
 
 ## Règles de travail suivies
@@ -100,3 +102,17 @@ Rapport final : `docs/RAPPORT-PHASE-13-8-BIS.md`. Commits locaux faits, Phase 12
 | 13.8 ter : Phase 14 | **Plan écrit** : `docs/PHASE-14-PLAN.md` (filtrage réseau indépendant, SSRF, DNS et IPv4/IPv6, cloud, VPS 4 Go / 2 vCPU, stockage et bande passante) ; rien d'implémenté |
 | 13.8 ter : tests | 794/794 avec Chrome et E2E (20 exécutions consécutives) ; 765 réussis et 29 ignorés sans Chrome ; 0 échec |
 | 13.8 ter : transparence | Un `git ls-remote --heads origin feat/browser-engine` (lecture seule vers GitHub, sans résultat) a été lancé sans demande : signalé dans le rapport, section 7 |
+
+## Finalisation de la PR n° 25 — revue, CI, arrêt d'urgence (9 décembre 2026)
+Rapport : `docs/REVUE-PR-25.md`. PR n° 25 en brouillon, jamais fusionnée dans `main`. Un seul appel réel à un modèle dans toute cette étape (canari, 0,0027 $) ; la correction de F6 n'en a fait aucun.
+
+| Étape | État |
+| --- | --- |
+| Blocages B1 à B4 de la revue | **Levés et prouvés** : isolation du runner (sonde hors ligne + canari réel), droit au navigateur par `mayBrowse`, environnement resserré, CI Linux |
+| CI GitHub Actions | **Verte** (813 tests, 782 réussis, 31 ignorés ; Chromium réel 55/55 ; Docker statique 3/3), coût 0 $, aucun appel de modèle |
+| F6 — arrêt d'urgence global | **Corrigé** : `src/process-control.js`, `emergencyStop()`/`resume()`, routes `/api/comm/emergency-*`, arrêt global du Browser Center relié ; **14 tests** (faux runners, faux processus, vrai arbre de processus) sous Windows et sous Linux ; limites en section 5 bis de la revue |
+| F7 — identifiants du compte fictif | **Ouvert, accepté** (valeurs publiques documentées ; à remplacer avant tout compte réel) |
+| F8 — versions de base Node des Dockerfile | **Ouvert** (à aligner et épingler par empreinte en 14.3) |
+| F9 — proxy mort, provenance des souvenirs | **Ouvert** (proxy remplacé en 14.2 ; la mention « proposé par » est déjà affichée, manque le lien vers l'exécution) |
+| Suite complète | 813/813 avec Chrome |
+| En attente du propriétaire | Validation de la PR (brouillon) ; décision sur la fusion ; Phase 14 : proxy de sortie coupé par l'arrêt, suivi durable des processus, preuve dans le conteneur Linux |

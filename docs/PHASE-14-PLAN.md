@@ -131,7 +131,8 @@ Ordre : 14.1 → 14.2 → 14.3 → 14.4 puis 14.5, avant tout accès Internet r�
 
 **Prérequis avant le jalon 14.1** (aucun n'est une autorisation d'implémenter) :
 
-1. **CI verte sur Linux** : acquise pour le code actuel (premier passage `ci`, 799 tests, Chromium réel 55/55). Elle devra rester verte et couvrir chaque jalon.
+1. **CI verte sur Linux** : acquise pour le code actuel (voir `docs/REVUE-PR-25.md`, section 3 : 813 tests, Chromium réel 55/55). Elle devra rester verte et couvrir chaque jalon.
+1 bis. **Arrêt d'urgence (F6) : corrigé** pour les pages fictives (section 8 ci-dessous). Reste à faire avant toute page réelle : les quatre points « Phase 14 » de la section 8 (proxy de sortie coupé par l'arrêt, processus orphelins après un plantage du Studio, preuve sur Linux réel, signal doux sous Windows).
 2. **Preuve d'évasion** rédigée avant tout code réseau (SSRF après résolution DNS, IPv6, redirections, rebinding DNS, ports non standard), exécutée en CI sur Linux dans le conteneur, et arrêt du jalon en cas d'échec.
 3. **Décision sur les runners IA** : le processus `claude` doit joindre l'API d'Anthropic, ce que le schéma des réseaux ne prévoit pas encore (voir correction 3).
 4. **Mesures sur la cible** (Linux, 2 vCPU, 4 Go), pas sur le poste Windows : voir correction 5.
@@ -143,3 +144,22 @@ Ordre : 14.1 → 14.2 → 14.3 → 14.4 puis 14.5, avant tout accès Internet r�
 3. **Sortie des runners** : prévoir une seconde liste blanche à un seul domaine (l'API d'Anthropic) ou une sortie dédiée, distincte de celle de Chromium ; décider de la télémétrie et des mises à jour de la CLI.
 4. **Dimensionnement** : les chiffres du §3 sont des **bornes hautes mesurées sous Windows**. À mesurer sous Linux : mémoire et CPU du processus `claude` par exécution, démarrages Chromium sérialisés sur 2 vCPU, alignement du bac à sable (`pids_limit` 384, `mem_limit` 1,5 Go) avec le budget de 2,3 Go. La base des comptes est en `journal_mode=DELETE` : le plan ne doit pas parler de WAL tant que ce n'est pas décidé.
 5. **Bac à sable Chromium sous Ubuntu 24.04** : la CI désactive `kernel.apparmor_restrict_unprivileged_userns` sur l'exécuteur jetable pour que `chromiumSandbox: true` fonctionne. Cette nécessité n'a pas été mesurée (le test sans ce réglage reste à faire) ; en production, un profil AppArmor ou seccomp dédié doit remplacer ce réglage global.
+
+## 8. Arrêt d'urgence (F6, corrigé) et défauts F7 à F9 : feuille de route (9 décembre 2026)
+
+**F6 est corrigé pour le périmètre actuel** (pages fictives) : `src/process-control.js`, `emergencyStop()` / `resume()` dans `src/comm-run.js`, routes `POST /api/comm/emergency-stop`, `GET /api/comm/emergency-status`, `POST /api/comm/emergency-resume`, preuves dans `test/emergency-stop.test.js` (14 tests, sans modèle ni vrai `claude`). Détail et limites : `docs/REVUE-PR-25.md`, section 5 bis.
+
+**À faire en Phase 14, avant toute page réelle** (aucun n'est implémenté) :
+
+1. **Le proxy de sortie (14.2) doit être coupé par l'arrêt d'urgence** : fermeture des connexions en cours, retrait de la liste blanche, refus de toute nouvelle connexion jusqu'à la reprise manuelle. Aujourd'hui il n'existe pas (proxy mort) : l'arrêt ferme le moteur et le pont, c'est suffisant tant qu'aucune sortie n'existe. Test attendu : arrêt pendant un transfert.
+2. **Processus orphelins après un plantage ou un redémarrage du Studio** : les numéros de processus des exécutions ne sont gardés qu'en mémoire. Si le Studio meurt brutalement, un `claude` lancé avant (et son serveur MCP) peut survivre sans que le Studio le retrouve. L'arrêt durable empêche toute reprise automatique, pas la survie de ces processus. Prévoir : enregistrer numéro et heure de départ du processus de chaque exécution, et au démarrage ne terminer **que** ceux dont l'heure de départ correspond encore (jamais un numéro réutilisé), puis les signaler.
+3. **Preuve sur Linux réel** : la CI Linux exécute le test d'arbre de processus (descendant terminé, voisin intact) ; il manque une preuve dans le conteneur de production (`pids_limit`, `init`, `PID 1`) et sous AppArmor/seccomp, qui peuvent interdire d'envoyer un signal à un descendant. Ajouter un cas au banc `tools/browser-linux-attest.mjs`.
+4. **Signal doux sous Windows** : Node ne peut pas envoyer de signal doux ; le processus racine est terminé d'emblée, ses descendants reçoivent `taskkill` sans `/F` puis avec `/F` après le délai. À réexaminer si un jour un descendant doit pouvoir se terminer proprement.
+
+**Défauts F7 à F9** (non bloquants pour la fusion ; voir `docs/REVUE-PR-25.md`, section 1 bis) :
+
+| # | À faire | Quand | Pourquoi pas maintenant |
+| --- | --- | --- | --- |
+| F7 | Remplacer les identifiants du compte fictif par une configuration d'essai (fichier d'exemple ou variable lue seulement en essai) ; aucun mot de passe en clair dans `src/`. | Avant tout compte réel (14.6) | Les valeurs sont **publiques et documentées** (`docs/COMPTES-NAVIGATEUR.md`), valables seulement pour les origines fictives `.test`, et des tests les utilisent : les déplacer changerait un comportement documenté et ne retirerait aucun secret. Un essai de regroupement en constante a été **écarté** : il rendait le littéral plus visible aux scanners sans rien protéger |
+| F8 | Aligner les deux versions de base Node (`Dockerfile` : 24.13.1 ; `deploy/browser-sandbox.Dockerfile` : 24.22.1, version du développement et de la CI), puis épingler les deux par empreinte (`@sha256:`) à la préparation de la première version. | 14.3 (réseau Docker `internal`) | Épingler exige un accès au registre pour lire l'empreinte ; changer la version de l'image d'exécution sans pouvoir la reconstruire ni la lancer ici serait une modification de déploiement non vérifiée (`test/docker-static.test.js` fige aujourd'hui `24.13.1`) |
+| F9 | Remplacer le proxy mort `127.0.0.1:1` par le proxy de sortie de 14.2 (refus par défaut, journal) ; afficher dans le Memory Center le lien vers la mission et l'exécution d'origine d'une proposition. | 14.2 | Le proxy mort n'est qu'une couche de défense : Chromium n'a de toute façon aucune route, et le conteneur est en `network_mode: none`. La mention « proposé par » **est déjà affichée** (`public/memory-ui.js`) et les souvenirs fictifs portent la mention « SIMULATION » : seul le lien vers l'exécution manque |
