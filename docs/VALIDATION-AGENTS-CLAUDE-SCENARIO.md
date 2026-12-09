@@ -12,7 +12,7 @@ Tout ce qui est décrit ici se vérifie déjà en simulation (tests à exécuteu
 | Propositions de mémoire en attente de validation | `memory-store.test.js`, `memory-review.test.js` | Une proposition d'agent n'est jamais active sans votre validation |
 | Quota local (60 exécutions/jour), budget par mission (3 $ par défaut), reprises, délais | `comm-run.test.js`, `engine-quota.test.js`, `engine-accounting.test.js` | Le coût rapporté par l'abonnement est une estimation « équivalent API » ; un coût absent compte 0,25 $ (affiché comme estimation) |
 | Annulation d'une tâche | `POST /api/comm/tasks/:id/cancel` ; `comm-store.test.js` | Une demande déjà envoyée à Claude ne peut pas être rappelée : le processus est arrêté, la consommation déjà faite reste |
-| Isolation du processus Claude | `claude-reply.test.js` : `--tools ''`, `--strict-mcp-config`, `--safe-mode` (ou `--setting-sources ''`), `--disable-slash-commands`, `--no-session-persistence`, dossier de travail temporaire | Les outils web (WebSearch/WebFetch, lecture seule) ne sont donnés qu'aux tâches de recherche : **non utilisés dans ce scénario** |
+| Isolation du processus Claude | `claude-reply.test.js` : `--tools ''`, `--strict-mcp-config`, `--safe-mode` (sans MCP ; avec le pont MCP : `--setting-sources ''` sans `--safe-mode`), `CLAUDE_CODE_DISABLE_CLAUDE_MDS`/`_AUTO_MEMORY` imposés, `--disable-slash-commands`, `--no-session-persistence`, dossier de travail temporaire | Les outils web (WebSearch/WebFetch, lecture seule) ne sont donnés qu'aux tâches de recherche : **non utilisés dans ce scénario** |
 
 ## 2. Contrôles préalables (faits ou à refaire juste avant)
 

@@ -59,6 +59,16 @@ test('exécution navigateur : consignes privées absentes, objectif, contexte, d
   for (const kept of ['OBJECTIF-MISSION', 'CONTEXTE-MISSION', 'DEMANDE-PROPRIETAIRE', 'Relevé des offres']) assert.ok(call.prompt.includes(kept), `${kept} transmis`);
 });
 
+// Revue PR n° 25 (F3) : Maxime (autorisé par le moteur, sans le skill de navigation) obtient le navigateur ; Alexander (skill préchargé, aucun parcours) ne l'obtient pas.
+test('navigateur fourni selon les parcours autorisés : Maxime oui, Alexander non', async () => {
+  const maxime = await setup({ scenario: 'fictive', slug: 'maxime', allowWeb: true, bridge: true }).run();
+  assert.equal(maxime.task.state, 'done');
+  assert.ok(maxime.call.mcp, 'Maxime reçoit le pont navigateur');
+  none(maxime.call.system); none(maxime.call.prompt);
+  const alexander = await setup({ scenario: 'fictive', slug: 'alexander', allowWeb: true, bridge: true }).run();
+  assert.ok(!alexander.call.mcp, 'Alexander n\'a aucun parcours : pas de jeton ni d\'outils navigateur');
+});
+
 test('exécution web (hors simulation) : mêmes garanties, la lecture du web n’emporte aucune consigne privée', async () => {
   const { run } = setup({ allowWeb: true });
   const { task, call } = await run();

@@ -13,7 +13,9 @@ Cette formation complète l’onboarding métier de Phase 12. Elle s’appuie su
 | Parcours et applications | `cro-ecommerce`, `parcours-mobile`, `audit-apps-shopify`, `impact-performance-apps` couvrent friction, coût, preuve d’installation et mesures. Ajout du parcours fictif de lecture. |
 | Contrôle et données | `controle-livrable`, `qa-accessibilite`, `kpi-ecommerce`, `rapport-statistique` couvrent preuves, erreurs et limites quantitatives. Ajouts sur les tableaux autorisés et la détection d’erreurs. |
 
-Le Skill `workeda-navigation` ajoute la décision d’usage, les limites d’autorisation, la lecture du DOM et de l’accessibilité, la protection contre les injections et le format des preuves. Il est préchargé par dix agents. Maxime le consulte à la demande et conserve ses quatre Skills métier. Le plafond de quatre reste identique.
+Le Skill `workeda-navigation` ajoute la décision d’usage, les limites d’autorisation, la lecture du DOM et de l’accessibilité, la protection contre les injections et le format des preuves. Il est préchargé par dix agents. Maxime conserve ses quatre Skills métier (le plafond de quatre reste identique) et ne le précharge pas.
+
+**Limite à connaître** : les Skills ne sont lus que par les sous-agents natifs de Claude Code. Le runner d'Archipel n'en injecte aucun (`--tools ""`, `--disable-slash-commands`) ; dans une exécution Archipel, la conduite du navigateur vient du paragraphe « Navigateur Archipel » de la fiche et des consignes du pont. Le **droit** au navigateur ne dépend pas des Skills de la fiche : il vient des parcours que le moteur autorise à l'agent (`src/browser-workflows.js`, règle `mayBrowse` de `src/comm-run.js`). Maxime (5 parcours) ouvre donc le navigateur ; Alexander (aucun parcours) ne le reçoit pas.
 
 ## Attribution par agent
 

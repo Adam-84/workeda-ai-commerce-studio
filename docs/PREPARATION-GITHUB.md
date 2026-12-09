@@ -40,7 +40,7 @@ Recommandation : ouvrir la PR en **brouillon** (`--draft`), laisser tourner l'in
 1. **Test Chromium intermittent** : cause établie (course entre la durée du test et l'expiration d'inactivité du moteur), corrigée dans le test, validée sur 20 suites complètes consécutives (avant correction : 3 échecs sur 14) ; le comportement du moteur (une lecture ne prolonge pas l'inactivité) est voulu et inchangé (rapport 13.8 ter, 2).
 2. **Croissance du tas Node** : ≈ 1,6 Mo/min sous charge synthétique, sans plateau en 8 minutes ; cause non localisée (aucun instantané de tas) ; non conclu.
 3. **Mesures faites sous Windows** (12 cœurs, 15,5 Go), pas sur un VPS 4 Go / 2 vCPU ; pics de CPU jusqu'à 4,5 cœurs : le démarrage simultané de deux Chromium sur 2 vCPU n'est pas démontré.
-4. **Maxime n'ouvre pas le navigateur** (skill préchargé au plafond de quatre ; consultation à la demande seulement).
+4. ~~**Maxime n'ouvre pas le navigateur**~~ — **corrigé après la revue de la PR n° 25** : le droit au navigateur est décidé par les parcours autorisés par le moteur, plus par le skill préchargé (le plafond de quatre Skills n'est pas touché).
 5. **Les outils web natifs de la CLI Claude** (`WebSearch`, `WebFetch`) hors simulation ne sont pas couverts par un filtrage réseau indépendant ; la navigation publique via le moteur n'existe pas (pages fictives uniquement). Voir `docs/PHASE-14-PLAN.md`.
 6. **Consignes privées** : les quatre champs sont traités comme privés pour une exécution exposée ; pas de partage par champ (choix du propriétaire en attente).
 7. **Un seul modèle (haiku)** et des essais uniques par scénario : les coûts et économies mesurés (dont ceux de la mémoire) ne se généralisent pas.

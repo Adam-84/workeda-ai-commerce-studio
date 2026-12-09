@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runClaude as realClaude, fichePrompt, ownerInstructionsFor, systemPrompt } from './claude-reply.js';
 import { MCP_SERVER, TOOL_NAMES, mcpName } from './browser-bridge-tools.js';
+import { browserWorkflows } from './browser-workflows.js';
 import { scrubContacts } from './catalog-privacy.js';
 import { checkModel, mismatchText, signalReason } from './engines.js';
 import { catalogPrompt } from './shop-readonly.js';
@@ -26,6 +27,7 @@ const refusalOf = (observed, engine) => (observed?.quota ?? []).filter((s) => s.
 const runState = (refusal, observed) => (refusal && observed.cost == null && !observed.usage && !observed.models.length ? 'refused' : 'error');
 
 const NOT_SHARED = '[Résultat issu de données DSers/17TRACK/imports/Shopify Admin : non transmis (accès différent ou tâche qui lit le web).]';
+export const mayBrowse = (profile) => browserWorkflows().some((w) => w.agents.includes(profile?.slug));
 const MCP_SCRIPT = fileURLToPath(new URL('../tools/browser-mcp-server.mjs', import.meta.url));
 // Scénario fictif : un souvenir proposé reste identifié comme simulation (étiquettes + mention dans le texte) et ne vise jamais l'entreprise ni un département.
 const SIMULATION_NOTE = '[SIMULATION Archipel : données fictives]';
@@ -41,7 +43,9 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
   const fictive = comm.scenario === 'fictive'; // essai fictif : aucun web, catalogue ni intégration, même si une tâche en base les réclamait
   // Navigateur Archipel : uniquement en simulation, pour une tâche dont le propriétaire a autorisé la lecture web, chez un agent formé à la navigation.
   // Le web ne s'étend jamais par délégation (comm.createTask) : même garantie pour le navigateur.
-  const usesBrowser = (task, profile) => Boolean(browserBridge) && fictive && task.allowWeb && (profile?.skills ?? []).includes('workeda-navigation');
+  // Le droit vient du moteur (parcours autorisés pour ce profil), pas de la liste des Skills de la fiche : le runner n'injecte aucun Skill, et le plafond de quatre Skills
+  // préchargés ne doit pas décider d'un accès (revue PR n° 25 : Maxime autorisé sans Skill, Alexander avec Skill mais sans parcours).
+  const usesBrowser = (task, profile) => Boolean(browserBridge) && fictive && task.allowWeb && mayBrowse(profile);
   const active = new Map();      // clé d'exécution → { agentId, runId, taskId, threadId, kind, startedAt }
   const inflight = new Set();
   let pumping = false, timer = null, lastPump = { at: null, quota: false };

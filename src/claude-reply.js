@@ -1,7 +1,9 @@
 // Réponse d'un agent par Claude Code (claude -p), sans aucun outil ni connecteur.
 // La connexion Claude existante est utilisée telle quelle : aucun jeton n'est lu ni transmis ici.
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SECTIONS } from './agent-files.js';
 import { WORKEDA_CONTEXT } from './workeda-context.js';
 
@@ -193,34 +195,47 @@ const explain = (text) => {
 // compte, extensions en ligne, jeton et socket de messagerie de l'hôte, identifiants de compte) qu'une exécution navigateur n'a pas à voir :
 // l'e-mail se retrouvait dans le contexte du modèle et les extensions s'exécutaient hors du contrôle d'Archipel. Tout ce qui n'est pas listé
 // ici est retiré ; la liste noire l'emporte sur la liste blanche (une variable d'identité n'entre jamais, même par un préfixe permis).
+// Revue de la PR n° 25 : « node_options » (charge du code dans la CLI), « username » et « computername » (identité inutile) sont retirés ; les variables
+// « aws_* » ne passent que si le propriétaire utilise Bedrock, « google_application_credentials » que s'il utilise Vertex : un abonnement Claude n'en a pas besoin.
 const RUNNER_ENV_ALLOW = new Set([
   'path', 'pathext', 'systemroot', 'windir', 'comspec', 'temp', 'tmp', 'tmpdir', 'userprofile', 'home', 'homedrive', 'homepath', 'appdata', 'localappdata',
   'programdata', 'programfiles', 'programfiles(x86)', 'programw6432', 'commonprogramfiles', 'commonprogramfiles(x86)', 'commonprogramw6432',
-  'number_of_processors', 'processor_architecture', 'os', 'lang', 'lc_all', 'tz', 'node_options', 'username', 'computername', 'systemdrive',
+  'number_of_processors', 'processor_architecture', 'os', 'lang', 'lc_all', 'tz', 'systemdrive',
   'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'ssl_cert_file', 'node_extra_ca_certs',
-  'claude_config_dir', 'claude_code_oauth_token', 'claude_code_use_bedrock', 'claude_code_use_vertex', 'google_application_credentials',
+  'claude_config_dir', 'claude_code_oauth_token', 'claude_code_use_bedrock', 'claude_code_use_vertex',
 ]);
-const RUNNER_ENV_ALLOW_PREFIX = ['anthropic_', 'aws_'];
+const RUNNER_ENV_ALLOW_PREFIX = ['anthropic_'];
+const truthy = (v) => /^(1|true|yes)$/i.test(String(v ?? '').trim());
 const RUNNER_ENV_DENY = /^(claude_code_(user_email|account_uuid|organization_uuid|plugin_dirs|simple|messaging_|host_|child_)|claudecode$|claude_agent_sdk_|mcp_|archipel_)/i;
+// Contexte privé de Claude Code lui-même : « --setting-sources "" » n'écarte que les réglages. Avec un serveur MCP, « --safe-mode » est impossible (il désactive MCP) et
+// « --bare » exige une clé d'API : la découverte des CLAUDE.md (compte, dossiers parents) et la mémoire automatique sont donc coupées par ces deux variables, imposées à TOUS les runners.
+export const RUNNER_ENV_FORCED = Object.freeze({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
 export function runnerEnv(env = process.env) {
   const out = {};
+  const bedrock = Object.entries(env).some(([k, v]) => k.toLowerCase() === 'claude_code_use_bedrock' && truthy(v));
+  const vertex = Object.entries(env).some(([k, v]) => k.toLowerCase() === 'claude_code_use_vertex' && truthy(v));
   for (const [key, value] of Object.entries(env)) {
     const k = key.toLowerCase();
     if (value === undefined || RUNNER_ENV_DENY.test(key)) continue;
-    if (RUNNER_ENV_ALLOW.has(k) || RUNNER_ENV_ALLOW_PREFIX.some((p) => k.startsWith(p))) out[key] = value;
+    if (RUNNER_ENV_ALLOW.has(k) || RUNNER_ENV_ALLOW_PREFIX.some((p) => k.startsWith(p)) || (bedrock && k.startsWith('aws_')) || (vertex && k === 'google_application_credentials')) out[key] = value;
   }
-  return out;
+  const forced = new Set(Object.keys(RUNNER_ENV_FORCED).map((f) => f.toLowerCase()));
+  for (const k of Object.keys(out)) if (forced.has(k.toLowerCase())) delete out[k]; // une valeur héritée (ex. « 0 ») ne peut pas rouvrir l'accès
+  return { ...out, ...RUNNER_ENV_FORCED };
 }
 
 // onEvent(event) reçoit chaque événement stream-json (outils réellement appelés, coût…) : le Studio s'en sert pour vérifier ce que
 // l'agent a consulté au lieu de le croire sur parole.
 export function runClaude({ model, system, prompt, onText, onEvent, tools = [], mcp = null, spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, isolation }) {
   return new Promise((resolve, reject) => {
-    let child;
-    try { child = spawn('claude', claudeArgs(model, system, { tools, mcp, isolation: isolation ?? (spawn === nodeSpawn ? isolationFlags() : undefined) }), { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: runnerEnv() }); }
-    catch (e) { return reject(new Error(explain(e.message))); }
+    // Dossier de travail vide, créé pour cette exécution : aucun fichier de contexte (CLAUDE.md…) ne peut s'y trouver.
+    let child, cwd = null;
+    try {
+      cwd = mkdtempSync(join(tmpdir(), 'archipel-run-'));
+      child = spawn('claude', claudeArgs(model, system, { tools, mcp, isolation: isolation ?? (spawn === nodeSpawn ? isolationFlags() : undefined) }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: runnerEnv() });
+    } catch (e) { if (cwd) try { rmSync(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* sans conséquence */ } return reject(new Error(explain(e.message))); }
     let buffer = '', streamed = '', result = null, stderr = '', settled = false;
-    const finish = (error, text) => { if (settled) return; settled = true; clearTimeout(timer); error ? reject(error) : resolve(text); };
+    const finish = (error, text) => { if (settled) return; settled = true; clearTimeout(timer); try { rmSync(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* sans conséquence */ } error ? reject(error) : resolve(text); };
     const timer = setTimeout(() => { child.kill(); finish(new Error('Claude n’a pas répondu à temps (3 minutes). Réessayez.')); }, timeoutMs);
     child.on('error', (e) => finish(new Error(e.code === 'ENOENT' ? 'Claude Code est introuvable sur ce PC (commande « claude » absente du PATH).' : explain(e.message))));
     child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });

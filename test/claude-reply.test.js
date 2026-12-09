@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { createStudio } from '../src/studio.js';
 import { createApp } from '../src/app.js';
 import { loadAgentFiles } from '../src/agent-files.js';
-import { runClaude, claudeArgs, missionsPrompt, MAX_MISSIONS, runnerEnv } from '../src/claude-reply.js';
+import { existsSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { runClaude, claudeArgs, missionsPrompt, MAX_MISSIONS, runnerEnv, RUNNER_ENV_FORCED } from '../src/claude-reply.js';
 
 // Faux processus pour vérifier la lecture du flux ; l'appel réel est vérifié séparément sur une base temporaire.
 const fakeSpawn = (lines, code = 0) => (command, args, options) => {
@@ -49,7 +51,42 @@ test('runnerEnv never mutates its input and a forbidden name stays out even if a
   runnerEnv(hostEnv);
   assert.equal(JSON.stringify(hostEnv), before);
   assert.ok(!('CLAUDE_CODE_USER_EMAIL' in runnerEnv({ ...hostEnv, ANTHROPIC_CLAUDE_CODE_USER_EMAIL: 'x', CLAUDE_CODE_USER_EMAIL: 'x' })));
-  assert.deepEqual(Object.keys(runnerEnv({})), []);
+  assert.deepEqual(Object.keys(runnerEnv({})).sort(), Object.keys(RUNNER_ENV_FORCED).sort(), 'seules les variables imposées restent');
+});
+
+// Revue PR n° 25 (F1, F5) : le contexte privé de Claude Code (CLAUDE.md, mémoire automatique) et l'identité inutile ne passent pas au runner.
+test('runnerEnv impose la coupure des CLAUDE.md et de la mémoire automatique, même si l\'hôte dit le contraire', () => {
+  for (const host of [{}, { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '0', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' }, { claude_code_disable_claude_mds: '', claude_code_disable_auto_memory: 'false' }]) {
+    const env = runnerEnv({ PATH: '/bin', ...host });
+    assert.equal(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1');
+    assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+    assert.equal(Object.keys(env).filter((k) => /disable_(claude_mds|auto_memory)/i.test(k)).length, 2, 'aucun doublon de casse');
+  }
+});
+
+test('runnerEnv retire NODE_OPTIONS, le nom d\'utilisateur et de machine ; AWS et Google seulement avec Bedrock ou Vertex', () => {
+  const host = { PATH: '/bin', NODE_OPTIONS: '--require ./x.js', USERNAME: 'u', COMPUTERNAME: 'c', AWS_SECRET_ACCESS_KEY: 's', AWS_SESSION_TOKEN: 't', AWS_PROFILE: 'p', GOOGLE_APPLICATION_CREDENTIALS: 'f', ANTHROPIC_API_KEY: 'k' };
+  const plain = runnerEnv(host);
+  for (const k of ['NODE_OPTIONS', 'USERNAME', 'COMPUTERNAME', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_PROFILE', 'GOOGLE_APPLICATION_CREDENTIALS']) assert.ok(!(k in plain), k);
+  assert.equal(plain.ANTHROPIC_API_KEY, 'k');
+  const bedrock = runnerEnv({ ...host, CLAUDE_CODE_USE_BEDROCK: '1' });
+  assert.equal(bedrock.AWS_SECRET_ACCESS_KEY, 's'); assert.ok(!('GOOGLE_APPLICATION_CREDENTIALS' in bedrock) && !('NODE_OPTIONS' in bedrock));
+  const vertex = runnerEnv({ ...host, CLAUDE_CODE_USE_VERTEX: 'true' });
+  assert.equal(vertex.GOOGLE_APPLICATION_CREDENTIALS, 'f'); assert.ok(!('AWS_SECRET_ACCESS_KEY' in vertex));
+  assert.ok(!('AWS_PROFILE' in runnerEnv({ ...host, CLAUDE_CODE_USE_BEDROCK: '0' })), '« 0 » n\'active pas Bedrock');
+});
+
+test('runClaude travaille dans un dossier vide créé pour l\'exécution, supprimé ensuite, avec les coupures imposées', async () => {
+  await runClaude({ model: 'sonnet', system: 's', prompt: 'x', spawn: fakeSpawn([{ type: 'result', subtype: 'success', is_error: false, result: 'ok' }]) });
+  const { cwd, env } = fakeSpawn.last.spawned.options;
+  assert.match(cwd, /archipel-run-/);
+  assert.notEqual(cwd, tmpdir(), 'jamais le dossier temporaire partagé');
+  assert.equal(existsSync(cwd), false, 'supprimé à la fin');
+  assert.equal(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1'); assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  // Le dossier est vide pendant l'exécution.
+  let seen = null;
+  await runClaude({ model: 'sonnet', system: 's', prompt: 'x', spawn: (c, a, o) => { seen = readdirSync(o.cwd); return fakeSpawn([{ type: 'result', subtype: 'success', is_error: false, result: 'ok' }])(c, a, o); } });
+  assert.deepEqual(seen, []);
 });
 
 test('runClaude hands the sanitized environment to the process, not the whole one', async () => {

@@ -12,6 +12,8 @@ import { WORKEDA_CONTEXT } from '../src/workeda-context.js';
 import { DEFAULT_SETTINGS, HARD_MAX_SESSIONS, normalizeSettings } from '../src/browser-resources.js';
 import { chooseMode } from '../src/browser-isolation-policy.js';
 import { createBrowserManager } from '../src/browser-engine.js';
+import { browserWorkflows } from '../src/browser-workflows.js';
+import { mayBrowse } from '../src/comm-run.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const { profiles } = loadAgentFiles(join(root, '.claude/agents'));
@@ -28,14 +30,25 @@ test('11 agents et 23 skills, copies cohérentes, tous les agents formés au nav
     assert.equal(text('.agents/skills'), text('skills'), `copie .agents de ${name} identique à la source`);
   }
   assert.deepEqual(readdirSync(join(root, '.claude/skills')).filter((n) => !catalogNames.includes(n)), [], 'aucune copie orpheline');
-  // Dix agents préchargent le skill ; Maxime déjà au plafond de quatre skills préchargés le consulte « à la demande » (docs/FORMATION-NAVIGATEUR.md). Conséquence connue : n'ayant pas le skill
-  // dans sa fiche, il n'ouvre jamais le navigateur (usesBrowser exige workeda-navigation) et travaille sur les preuves fournies. Ce test fige cette exception pour qu'un changement soit voulu.
+  // Dix agents préchargent le skill ; Maxime, déjà au plafond de quatre skills préchargés, ne l'a pas. Le droit au navigateur ne dépend PAS de cette liste (le runner n'injecte aucun skill) :
+  // il vient des parcours que le moteur autorise (voir le test suivant). Ce test fige seulement la liste des fiches.
   assert.deepEqual(profiles.filter((p) => !p.skills.includes('workeda-navigation')).map((p) => p.slug), ['maxime']);
   assert.equal(profiles.find((p) => p.slug === 'maxime').skills.length, 4);
   for (const p of profiles) {
     for (const skill of p.skills) assert.ok(catalogNames.includes(skill), `${p.slug} : skill inconnu ${skill}`);
     assert.match(p.sections ? JSON.stringify(p.sections) : '', /Navigateur Archipel/, `${p.slug} : consignes de navigation`);
   }
+});
+
+// Revue PR n° 25 (F3) : le navigateur est fourni à un agent si et seulement si le moteur lui autorise au moins un parcours, jamais d'après ses skills préchargés.
+test('droit au navigateur : décidé par les parcours autorisés du moteur (Maxime oui, Alexander non), pas par les skills de la fiche', () => {
+  const allowed = (slug) => browserWorkflows().filter((w) => w.agents.includes(slug)).length;
+  assert.ok(mayBrowse(profiles.find((p) => p.slug === 'maxime')), 'Maxime : 5 parcours autorisés, sans le skill de navigation');
+  assert.ok(!mayBrowse(profiles.find((p) => p.slug === 'alexander')), 'Alexander : skill préchargé mais aucun parcours');
+  for (const p of profiles) assert.equal(mayBrowse(p), allowed(p.slug) > 0, p.slug);
+  assert.equal(mayBrowse(undefined), false);
+  assert.equal(mayBrowse({ slug: 'inconnu' }), false);
+  assert.equal(profiles.find((p) => p.slug === 'maxime').skills.length, 4, 'le plafond de skills préchargés n\'est pas touché');
 });
 
 test('référentiel métier Workeda : fourni hors simulation, absent d’un essai fictif, pour les 11 agents', () => {

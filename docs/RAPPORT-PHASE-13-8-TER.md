@@ -56,7 +56,7 @@ Faut-il que les lectures prolongent l'inactivité ? Aujourd'hui non, par concept
 | --- | --- | --- |
 | 11 agents | 11 fiches chargées | `merge-validation` |
 | 23 skills | 23 au catalogue, présents dans `skills/`, `.claude/skills`, `.agents/skills`, copies identiques à la source (fins de ligne mises à part) | `merge-validation` |
-| Formation au navigateur | **10 agents sur 11** préchargent `workeda-navigation` ; **Maxime** non : déjà à quatre skills (plafond), il le consulte « à la demande ». Conséquence : `usesBrowser` exige le skill, donc **Maxime n'ouvre jamais le navigateur** et travaille sur les preuves fournies. Conforme à `docs/FORMATION-NAVIGATEUR.md`, mais à connaître | `merge-validation` (exception figée) |
+| Formation au navigateur | **10 agents sur 11** préchargent `workeda-navigation` ; **Maxime** non (déjà à quatre skills, plafond). ~~`usesBrowser` exigeait le skill, donc Maxime n'ouvrait jamais le navigateur.~~ **Corrigé après la revue de la PR n° 25** : le runner n'injecte aucun skill ; le droit au navigateur vient des parcours autorisés par le moteur (`mayBrowse`). Maxime ouvre le navigateur ; Alexander (skill préchargé, aucun parcours) ne le reçoit plus | `merge-validation`, `owner-instructions-guard` |
 | Référentiel Workeda | fourni aux 11 agents hors simulation, absent en simulation | `merge-validation` |
 | Connecteurs retirés | Lucas : aucun connecteur ; Ryan : `shopify-cli` seul ; aucune mention de `shopify-admin`/`codex-cli`/`codex exec` ; Lucas toujours sans `Bash` ni `Edit` | `merge-validation` |
 | Browser Bridge MCP | 11 outils, autorisation par exécution, injection filtrée, secrets rédigés | `browser-bridge*.test.js`, `browser-chain-e2e` |
@@ -67,7 +67,7 @@ Faut-il que les lectures prolongent l'inactivité ? Aujourd'hui non, par concept
 | Automation Center | modèles, planification, reprise | `automation-*.test.js` |
 | Integration Center | accès par agent et par mission, jamais avec le web | `integrations-*.test.js` |
 | Permissions et plafonds | plafonds d'exécutions par jour et par mission, réservation atomique | `run-caps.test.js`, `delegation-permissions.test.js` |
-| Isolation du runner | `--safe-mode --setting-sources ""` (ou `--setting-sources` vide avec MCP), `--strict-mcp-config`, environnement filtré (e-mail, extensions, variables `ARCHIPEL_*` retirés) | `merge-validation`, `claude-reply.test.js` |
+| Isolation du runner | **Sans MCP** : `--safe-mode --setting-sources ""`. **Avec le pont MCP (toute exécution navigateur) : sans `--safe-mode`** (il désactive MCP) ; `--setting-sources "" --strict-mcp-config --tools ""` + `--allowedTools` limité aux 11 outils. Environnement filtré (e-mail, extensions, variables `ARCHIPEL_*` retirés) ; *ajout après la revue de la PR n° 25* : `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` et `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` imposés, dossier de travail vide, `NODE_OPTIONS`/nom d'utilisateur retirés, `aws_*` seulement avec Bedrock | `merge-validation`, `claude-reply.test.js` |
 | Mode `isolated` par défaut | `DEFAULT_SETTINGS.mode = 'isolated'`, `chooseMode({}) = isolated`, moteur neuf : `isolated` | `merge-validation` |
 | Plafond de 2 navigateurs | `HARD_MAX_SESSIONS = 2` ; `maxSessions: 3` refusé ; choisir `hybrid` ne le relève pas | `merge-validation`, `browser-pool.test.js` |
 | `hybrid` désactivé par défaut | jamais le mode par défaut ; une mission sensible reste `isolated` même en `hybrid` | `merge-validation`, `browser-isolation-policy` (via `browser-pool*`) |
