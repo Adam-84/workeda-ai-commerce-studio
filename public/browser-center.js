@@ -57,6 +57,8 @@ export function browserCenter({ h, profiles, profile, onLeave, openAccounts }) {
   const preview = h('div', { class: 'browser-preview' }, stage);
   const resourceLine = h('p', { class: 'note', role: 'status', 'data-resources': '' });
   const settingsPanel = h('details', { class: 'browser-settings', hidden: true });
+  const egressPanel = h('details', { class: 'browser-settings browser-egress', hidden: true });
+  let egressKey = '';
   let settingsKey = '', resourcesAt = 0, lastCpu = null, resourceText = '';
 
   // Mesure réelle des Chromium (propriétaire) toutes les 10 s : un Chromium partagé n'est compté qu'une fois.
@@ -69,6 +71,39 @@ export function browserCenter({ h, profiles, profile, onLeave, openAccounts }) {
     const load = lastCpu && at - lastCpu.at > 1000 ? ' · CPU ' + (Math.max(0, cpu - lastCpu.seconds) / ((at - lastCpu.at) / 1000)).toFixed(2).replace('.', ',') + ' cœur' : '';
     lastCpu = { at, seconds: cpu };
     resourceText = list.length ? 'Chromium : RAM ' + Math.round(rss / 1048576) + ' Mio (jeu de travail, hôte partagé compté une fois)' + load : 'aucun Chromium en cours';
+  }
+
+  // Sortie réseau (Phase 14.2) : état du proxy et de la porte de sécurité, connexions autorisées ou refusées, trafic, arrêt d'urgence. Propriétaire seulement ; aucun jeton ni adresse IP n'est reçu.
+  const GATE = { gate_not_configured: 'porte non branchée', gate_error: 'porte en erreur', status_unavailable: 'état de sécurité indisponible', emergency_stop: 'arrêt d’urgence actif', recovering: 'récupération des processus en cours',
+    registry_missing: 'registre durable absent', registry_write_errors: 'erreurs d’écriture du registre', recovery_pending: 'récupération pas encore faite', residual_processes: 'processus résiduels', unidentified_processes: 'processus non identifiés',
+    recovery_errors: 'erreurs de récupération', registry_corrupt: 'registre corrompu', recovery_incomplete: 'récupération incomplète', unregistered_processes: 'processus lancé sans inscription au registre' };
+  const DENY = { proxy_auth_required: 'jeton absent ou invalide', egress_closed: 'sortie fermée', not_allowlisted: 'hôte hors liste blanche', not_granted: 'hôte hors autorisation', port_not_allowed: 'port interdit', resolved_non_public: 'adresse privée ou réservée',
+    ipv6_disabled: 'IPv6 désactivé', limit_exceeded: 'plafond atteint', method_not_allowed: 'méthode refusée', malformed_request: 'requête mal formée', handshake_timeout: 'requête incomplète', too_many_pending: 'trop de connexions en attente',
+    resolution_failed: 'résolution impossible', resolution_timeout: 'résolution trop lente', dial_failed: 'destination injoignable', dial_timeout: 'destination trop lente', invalid_hostname: 'nom invalide', invalid_url: 'adresse invalide',
+    ip_literal: 'adresse IP directe', credentials_not_allowed: 'identifiants dans l’adresse', internal_error: 'erreur interne', emergency_stop: 'arrêt d’urgence', gate_closed: 'porte fermée', byte_cap: 'plafond d’octets', expired: 'autorisation expirée',
+    duration: 'durée maximale', idle: 'inactivité', revoked: 'autorisation retirée', peer_closed: 'fermeture normale', error: 'erreur', closed: 'fermeture' };
+  const label = (map, code) => (map[code] ? map[code] + ' (' + code + ')' : String(code));
+  const kio = n => (n / 1024).toFixed(n >= 10240 ? 0 : 1).replace('.', ',') + ' Kio';
+  const counts = obj => Object.entries(obj ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([code, n]) => label(DENY, code) + ' × ' + n).join(' · ') || 'aucun';
+  function renderEgress(egress) {
+    if (!authority?.owner || !egress) { egressPanel.hidden = true; return; }
+    egressPanel.hidden = false;
+    const key = JSON.stringify(egress);
+    if (key === egressKey) return;
+    egressKey = key;
+    const reasons = egress.gate?.reasons ?? [];
+    const line = (text, cls) => h('p', { class: cls ?? 'note' }, text);
+    const rows = (egress.journal ?? []).slice().reverse().slice(0, 10).map(entry => h('li', {},
+      new Date(entry.t).toLocaleTimeString('fr-FR') + ' · ' + (entry.outcome === 'allowed' ? 'autorisé' : entry.outcome === 'denied' ? 'refusé' : 'fermé') + ' · ' + label(DENY, entry.reason) + (entry.host ? ' · ' + entry.host : '')));
+    egressPanel.replaceChildren(
+      h('summary', {}, 'Sortie réseau · ' + (!egress.enabled ? 'désactivée' : egress.state === 'open' && egress.gate?.open ? 'ouverte' : 'fermée') + (egress.halted ? ' · arrêt d’urgence' : '')),
+      line('Proxy : ' + (egress.enabled ? 'en écoute (inscrit au registre durable)' : 'non démarré — la navigation externe reste désactivée') + ' · IPv6 ' + (egress.ipv6 ? 'activé' : 'désactivé') + ' · autorisations actives : ' + (egress.grants?.active ?? 0)),
+      line('Porte de sécurité : ' + (egress.gate?.open ? 'ouverte' : 'fermée' + (reasons.length ? ' — ' + reasons.map(code => label(GATE, code)).join(', ') : ''))),
+      egress.halted ? line('Arrêt d’urgence depuis ' + (egress.haltedAt ? new Date(egress.haltedAt).toLocaleString('fr-FR') : '—') + ' : toutes les connexions ont été coupées et les autorisations révoquées. La reprise exige votre confirmation et ne restaure aucune ancienne autorisation.', 'note browser-egress-halt') : null,
+      line('Connexions : ' + (egress.connections?.active ?? 0) + ' active(s) · ' + (egress.connections?.pending ?? 0) + ' en cours · ' + (egress.totals?.allowed ?? 0) + ' autorisée(s) · ' + (egress.totals?.denied ?? 0) + ' refusée(s) · trafic ↑ ' + kio(egress.totals?.bytesUp ?? 0) + ' ↓ ' + kio(egress.totals?.bytesDown ?? 0)),
+      line('Refus par motif : ' + counts(egress.deniedByReason)),
+      line('Fermetures par motif : ' + counts(egress.closedByReason)),
+      rows.length ? h('ul', { class: 'browser-egress-log', 'aria-label': 'Journal récent de la sortie réseau' }, ...rows) : line('Aucune connexion enregistrée.'));
   }
 
   // Réglages du propriétaire. Ce sont des limites APPLICATIVES : elles retardent ou refusent un démarrage. Les limites système réelles
@@ -100,7 +135,7 @@ export function browserCenter({ h, profiles, profile, onLeave, openAccounts }) {
   }
   const panel = h('section', { class: 'browser-center' },
     profile ? false : h('h2', {}, 'Browser Center'),
-    openAccounts && h('div', {}, h('button', { type: 'button', onclick: openAccounts }, 'Comptes navigateur')), status, resourceLine, error, gate, roster, tools, issued, location, metric, preview, settingsPanel, shares, history);
+    openAccounts && h('div', {}, h('button', { type: 'button', onclick: openAccounts }, 'Comptes navigateur')), status, resourceLine, error, gate, roster, tools, issued, location, metric, preview, settingsPanel, egressPanel, shares, history);
 
   const button = (text, fn, attrs = {}, detail) => h('button', { type: 'button', onclick: fn, ...attrs }, text, detail);
   const send = (path, data, lease) => post(path, data, lease, accessToken);
@@ -214,6 +249,7 @@ export function browserCenter({ h, profiles, profile, onLeave, openAccounts }) {
         ' (limite applicative : budget ' + gio(limits.memoryBudgetMb) + ', réserve ' + gio(limits.reserveMb) + ')' + (resourceText ? ' · ' + resourceText : '');
       renderSettings(engineInfo.settings, engineInfo.hardMaxSessions);
     } else { resourceLine.textContent = ''; settingsPanel.hidden = true; }
+    renderEgress(data.egress);
     const sample = session?.metric;
     metric.textContent = session?.state === 'active' ? (sample
       ? (sample.shared ? 'Chromium partagé (toutes ses sessions) : ' : '') + 'CPU ' + (sample.cpuCores == null ? 'en mesure' : sample.cpuCores.toFixed(2) + ' cœur') +

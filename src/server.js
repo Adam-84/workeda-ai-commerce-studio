@@ -60,7 +60,11 @@ const processRegistry = (await import('./process-registry.js')).createProcessReg
 const browserManager = browserAuth
   ? (await import('./browser-engine.js')).createBrowserManager({
     profiles: loaded.profiles.map(profile => profile.slug),
-    processObserver: { opened: ({ pid, mode }) => processRegistry.attach({ id: 'chromium-' + pid, pid, mode }), closed: (pid) => processRegistry.finish('chromium-' + pid) },
+    processObserver: {
+      opened: ({ pid, mode }) => processRegistry.attach({ id: 'chromium-' + pid, pid, mode }), closed: (pid) => processRegistry.finish('chromium-' + pid),
+      // Condition C2 : un Chromium dont l'inscription échoue ferme la porte de sortie réseau tant qu'il vit (plus d'échec silencieux).
+      failed: ({ id, reason }) => { processRegistry.noteFailure(id, reason); console.warn('Chromium non inscrit au registre durable : ' + reason); }, recovered: (id) => processRegistry.clearFailure(id)
+    },
     browserChannel: process.env.ARCHIPEL_BROWSER_CHANNEL || undefined,
     profileStore: accountManager?.navigation
   })
@@ -70,7 +74,13 @@ const browserManager = browserAuth
 const browserBridge = browserManager && process.env.ARCHIPEL_AGENT_BROWSER === '1'
   ? (await import('./browser-bridge.js')).createBrowserBridge({ engine: browserManager, authorizeRun: ({ runId }) => studio.comm?.getRun?.(runId)?.state === 'running' })
   : undefined;
-const server = createApp({ studio, skills, browserManager, browserAuth, browserBridge, accountManager, processRegistry, publicDir: fileURLToPath(new URL('../public', import.meta.url)), agentFiles: { profiles: loaded.profiles, warnings }, pumpEveryMs: 5000 });
+// Proxy de sortie (Phase 14.2) : CRÉÉ mais JAMAIS DÉMARRÉ ici. Liste blanche vide, aucun serveur DNS, aucune écoute : il ne laisse rien passer tant que les conditions P2, P3, P4 et C1 à C4 ne sont pas satisfaites
+// et que la Phase 14.3 ne l'active pas explicitement. Il reçoit sa porte de sécurité de l'orchestrateur (état réel de l'arrêt d'urgence et du registre).
+const { createEgressPolicy } = await import('./egress-policy.js');
+const egressProxy = (await import('./egress-proxy.js')).createEgressProxy({
+  policy: createEgressPolicy({ allowlist: [], lookup: async () => { throw new Error('Aucun résolveur configuré.'); } })
+});
+const server = createApp({ studio, skills, browserManager, browserAuth, browserBridge, accountManager, processRegistry, egressProxy, publicDir: fileURLToPath(new URL('../public', import.meta.url)), agentFiles: { profiles: loaded.profiles, warnings }, pumpEveryMs: 5000 });
 server.on('error', (e) => {
   if (e.code !== 'EADDRINUSE') throw e;
   console.error(`Le port ${port} est déjà utilisé : le studio tourne peut-être déjà. Fermez l'autre fenêtre ou choisissez un autre port avec PORT.`);

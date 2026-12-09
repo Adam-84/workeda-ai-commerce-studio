@@ -8,7 +8,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from
 import { dirname, join, resolve } from 'node:path';
 import {
   LEVELS, KINDS, NATURES, STATES, VISIBILITIES, CONFIDENCES, normalizeItem, canRead, checkProposalScope, findDuplicate, findSecret,
-  freshness, rank, buildContext, DEFAULT_BUDGET_TOKENS, DEFAULT_MAX_ITEMS
+  freshness, rank, buildContext, DEFAULT_BUDGET_TOKENS, DEFAULT_MAX_ITEMS, withOrigin
 } from './memory-core.js';
 
 export const MEMORY_MIGRATIONS = [{
@@ -195,7 +195,7 @@ export function createMemoryStore(db, { filename = ':memory:', journalDir = null
     },
     // Un agent PROPOSE : jamais directement actif, jamais « fait vérifié » ni « décision », jamais une règle.
     // Retourne { created, skipped } : les doublons et les propositions hors périmètre sont écartés et expliqués.
-    propose(agentId, drafts, { missionId = null } = {}) {
+    propose(agentId, drafts, { missionId = null, runId = null } = {}) {
       const who = whoFor(agentId);
       if (missionId && !who.missionIds.has(missionId)) throw bad('Cette mission ne concerne pas cet agent.', 403);
       if (!Array.isArray(drafts)) throw bad('Les propositions doivent être une liste.');
@@ -208,6 +208,7 @@ export function createMemoryStore(db, { filename = ':memory:', journalDir = null
           if (input.level === 'mission') input.missionId = missionId ?? input.missionId;
           const draft = normalizeItem(input, { actor: 'agent' });
           checkProposalScope(draft, who); checkRefs(draft); assertFits(draft);
+          draft.source = withOrigin(draft.source, { missionId, runId }); // F9 : mission et exécution d'origine
           draft.sync = true;
           const dup = findDuplicate(draft, candidates(draft.level));
           if (dup) { skipped.push({ index, title: draft.title, reason: `Doublon de « ${dup.item.title} ».` }); continue; }

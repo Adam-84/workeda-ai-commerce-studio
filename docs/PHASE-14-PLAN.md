@@ -226,3 +226,23 @@ La PR n° 25 est fusionnée dans `main` (commit `640cebd`). La navigation reste 
 | C2 enregistrement sans échec silencieux (Chromium, proxy) | **non commencée** |
 | C3 sortie bloquée si la récupération est incertaine | **fonction `egressGate` livrée et testée** ; à brancher sur le proxy en 14.2 |
 | C4 confinement du conteneur de production | **non commencée** (14.3, 14.5, P4) |
+
+## 12. Validation du propriétaire (9 décembre 2026) : rapport 14.1 validé, démarrage de la Phase 14.2
+
+Le propriétaire a validé les résultats de la Phase 14.1 et les décisions de conception D1 à D8, autorisé le push du commit de documentation `13d251d` (fait, sans force push) et le démarrage de la Phase 14.2. Restrictions maintenues : aucun accès Internet réel par les agents, aucun nouvel appel IA, aucun achat, aucun déploiement, aucun compte privé, aucune modification Shopify, aucune PR ni fusion, aucun nouveau push de code sans validation, PAL MCP et runner autonome Codex désactivés, mode isolé par défaut, deux navigateurs simultanés au plus. **Le proxy reste désactivé pour la navigation externe tant que P2, P3, P4 et C1 à C4 ne sont pas intégralement satisfaits.** La Phase 14.3 ne commence pas sans validation.
+
+### 12 bis. État du jalon 14.2 (proxy de sortie sécurisé, niveau L2)
+
+**Livré, créé mais jamais démarré en production.** `src/egress-proxy.js` applique réellement les décisions de `src/egress-policy.js` (jeton prouvé par autorisation, `CONNECT` 443 seul, connexion vers l'IP épinglée, plafonds, arrêt d'urgence synchrone, porte de sécurité en continu) ; `src/egress-resolver.js` interroge un serveur DNS désigné ; l'orchestrateur coupe le proxy **avant** tout le reste à l'arrêt d'urgence ; le registre durable offre une inscription vérifiée ; un Chromium non inscrit n'est plus silencieux ; le Centre du navigateur montre l'état de la sortie au propriétaire ; F9 (provenance mission/exécution des propositions de mémoire) est traité. Détails, preuves, mutations et limites : `docs/RAPPORT-PHASE-14-2.md`.
+
+| Condition | État après 14.2 |
+| --- | --- |
+| P2 filtrage réseau indépendant de Chromium | L1 + **L2 prouvés** ; L3 (pare-feu du conteneur) à faire en 14.3 |
+| P3 proxy raccordé à l'arrêt d'urgence | **Fait et prouvé** pour le proxy (transfert réel coupé, aucune reprise automatique, rien restauré) ; à rejouer avec Chromium réel en 14.3 |
+| P4 confinement Linux de production | non commencé |
+| C1 fenêtre d'identification des processus | **évaluée** (balise de lancement, cgroup, lanceur) ; décision demandée avant 14.3 |
+| C2 enregistrement sans échec silencieux | proxy : **inscription vérifiée avant écoute** ; Chromium : échec **visible** et porte fermée ; reste « au mieux » tant que C1 n'est pas réglée |
+| C3 sortie bloquée si la récupération est incertaine | **branchée et prouvée** sur le proxy réel |
+| C4 confinement du conteneur de production | non commencé |
+
+Règle permanente : **ne jamais arrêter un processus dont la propriété ne peut pas être démontrée.** Inchangée.

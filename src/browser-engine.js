@@ -160,23 +160,29 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
     };
   }
 
-  // Suivi durable (Phase 14.0, P1) : le numéro du processus principal de Chromium est enregistré pour que le Studio suivant puisse l'arrêter s'il plante.
-  // Meilleur effort : une panne de ce suivi ne bloque jamais un navigateur.
+  // Suivi durable (Phase 14.0, P1 ; Phase 14.2, C2) : le numéro du processus principal de Chromium est enregistré pour que le Studio suivant puisse l'arrêter s'il plante.
+  // Un échec d'inscription n'empêche pas le navigateur de fonctionner, mais il n'est PLUS silencieux : il est signalé à l'observateur (processObserver.failed), qui ferme la porte
+  // de sortie réseau tant que ce Chromium vit (processObserver.recovered à sa fermeture). Un Chromium non suivi ne peut pas être retrouvé après un plantage du Studio.
+  let launchSeq = 0;
   async function observe(server, mode) {
     if (!processObserver || !server?.browser?.newBrowserCDPSession) return server;
+    const launchId = 'launch-' + (++launchSeq);
+    const failed = (reason) => { try { processObserver.failed?.({ id: launchId, mode, reason: String(reason ?? 'inscription impossible').slice(0, 160) }); } catch { /* l'observateur ne doit pas casser le lancement */ } };
+    const recovered = () => { try { processObserver.recovered?.(launchId); } catch { /* sans conséquence */ } };
+    let pid = null;
     try {
       const cdp = await server.browser.newBrowserCDPSession();
       try {
         const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
-        const pid = processInfo.find(info => info.type === 'browser')?.id;
-        if (Number.isSafeInteger(pid) && pid > 0) {
-          await processObserver.opened({ pid, mode });
-          const kill = server.kill;
-          server.kill = async (...args) => { try { return await kill(...args); } finally { void Promise.resolve(processObserver.closed?.(pid)).catch(() => {}); } };
-          server.browser.once?.('disconnected', () => void Promise.resolve(processObserver.closed?.(pid)).catch(() => {}));
-        }
+        pid = processInfo.find(info => info.type === 'browser')?.id;
+        if (!(Number.isSafeInteger(pid) && pid > 0)) { pid = null; failed('numéro du processus Chromium introuvable'); }
+        else if (!(await processObserver.opened({ pid, mode }))) { failed('le registre a refusé l’inscription de Chromium'); }
       } finally { await cdp.detach().catch(() => {}); }
-    } catch { /* suivi indisponible */ }
+    } catch (error) { failed(error?.message ?? 'lecture du processus Chromium impossible'); }
+    const closeOnce = (() => { let done = false; return () => { if (done) return; done = true; if (pid) void Promise.resolve(processObserver.closed?.(pid)).catch(() => {}); recovered(); }; })();
+    const kill = server.kill;
+    if (typeof kill === 'function') server.kill = async (...args) => { try { return await kill.apply(server, args); } finally { closeOnce(); } };
+    server.browser.once?.('disconnected', closeOnce);
     return server;
   }
 

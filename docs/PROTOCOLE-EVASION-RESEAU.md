@@ -78,3 +78,40 @@ Total minimal du catalogue : **121 cas** ; l'exigence du propriétaire (60) est 
 - **Liste publique non exhaustive** : les plages spéciales viennent des registres IANA (IPv4 et IPv6 *Special-Purpose Address Space*) ; une nouvelle allocation réservée après la rédaction n'est pas connue. La règle IPv6 est **autoriser seulement `2000::/3` moins les exclusions**, pour que l'inconnu soit refusé.
 - **Aucune preuve L2 à L4 ici** : un module correct ne prouve pas que le proxy ou le conteneur l'utilisent. C'est l'objet des jalons 14.2 et 14.3.
 - **DNS réel non testé** : le comportement des résolveurs réels (délais, réponses tronquées, DNSSEC) sera mesuré en 14.2, sans Internet, contre un serveur DNS factice local.
+
+## 7. Addendum Phase 14.2 — niveau L2 (proxy de sortie contre de faux serveurs locaux)
+
+Rédigé **avant** `src/egress-proxy.js` ; les tests sont dans `test/egress-proxy.test.js` (réseau) et `test/egress-integration.test.js` (orchestrateur, registre, Chromium simulé, Centre du navigateur).
+
+### 7.1 Invariants supplémentaires (proxy)
+
+| # | Invariant | Preuve |
+| --- | --- | --- |
+| I13 | **Fermé par défaut** : le proxy est créé fermé, n'écoute pas, n'émet aucune autorisation ; seul l'orchestrateur l'ouvre, après récupération complète des processus. Un arrêt d'urgence conservé après redémarrage le maintient fermé. | L2-1, I-2, I-3 |
+| I14 | **Authentification obligatoire, identité prouvée** : chaque `CONNECT` porte un jeton émis par le proxy (256 bits, comparé en temps constant), lié à (agent, mission, exécution, session). Aucun en-tête déclaré par le client n'a d'effet. | L2-3, L2-4 |
+| I15 | **`CONNECT` seul, port 443 seul** ; toute autre méthode → 405 ; toute autorité hostile ou mal formée → aucune connexion sortante. | L2-7, L2-8 |
+| I16 | **Connexion vers l'adresse validée seulement** : la décision est revérifiée (adresse publique, famille, port) sur l'adresse qui va servir ; le transport reçoit une IP, jamais un nom ; aucune résolution au moment de la connexion. | L2-5, L2-9, L2-10, L2-11, L2-25 |
+| I17 | **Jeton jamais relayé** : la destination ne reçoit que le flux du client, aucun en-tête, aucun jeton. | L2-5 |
+| I18 | **Isolation des sessions** : épingles DNS, portée (sous-ensemble de la liste blanche) et plafonds propres à chaque autorisation ; révoquer une exécution ne touche pas une autre. | L2-4, L2-13 |
+| I19 | **Expiration et révocation immédiates** : jeton expiré ou révoqué refusé ; tunnels ouverts coupés (révocation synchrone, expiration au balayage de 250 ms). | L2-13, L2-14 |
+| I20 | **Plafonds** : tunnels globaux, par autorisation, connexions totales, octets **exacts**, durée, inactivité, requêtes incomplètes, connexions non authentifiées, taille des en-têtes. | L2-15, L2-16 |
+| I21 | **Arrêt d'urgence (P3)** : à la sortie de `halt()`, plus aucun tunnel, aucune connexion en cours, aucune autorisation valable, résolutions annulées, épingles oubliées ; une connexion autorisée juste avant l'arrêt ne s'établit jamais après (époque) ; la reprise ne restaure rien et exige la confirmation du propriétaire. | L2-17 à L2-20, I-1, I-2 |
+| I22 | **Porte de sécurité en continu (C3)** : porte fermée ⇒ refus, **et** tunnels ouverts coupés ; porte absente, en erreur ou ambiguë ⇒ fermée ; non remplaçable une fois branchée. | L2-21, I-3 |
+| I23 | **Inscription avant écoute (C2)** : le proxy n'écoute qu'après avoir été inscrit **et relu** dans le registre durable avec son identité (numéro, heure de départ, nom). Un Chromium dont l'inscription échoue est signalé (non silencieux) et ferme la porte tant qu'il vit. | L2-2, I-5, I-6 |
+| I24 | **Journal borné sans donnée sensible** : ni jeton, ni en-tête, ni IP de destination, ni texte du client ; hôtes de forme sûre seulement. | L2-22 |
+| I25 | **Aucun mode de test en production** : ni variable d'environnement, ni exception d'adresse privée, ni TLS ; le seul point d'injection (`dial`) intervient après la décision et ne la contourne pas ; `server.js` ne démarre jamais le proxy. | L2-23, L2-11 |
+
+### 7.2 Environnement de preuve L2
+
+- **Faux serveurs d'origine** : serveurs TCP sur `127.0.0.1` (écho, ou émission continue pour les transferts réels).
+- **Faux serveur DNS** : serveur UDP local minimal (réponses A, NXDOMAIN, silence) ; le résolveur de production (`src/egress-resolver.js`) l'interroge comme n'importe quel serveur DNS désigné.
+- **Transport injecté après décision** : les tests branchent `dial` sur le faux serveur local, car l'adresse publique épinglée (`93.184.216.34`) est volontairement inatteignable. La séparation est vérifiée : une adresse privée, un port différent ou une famille inattendue n'atteignent **jamais** `dial`, même si la politique se trompait (L2-11), et aucun code de production ne lit une variable d'environnement (L2-23).
+- **Aucun accès Internet.** Seule la boucle locale est utilisée.
+
+### 7.3 Limites HTTPS `CONNECT` (à rappeler dans tout rapport)
+
+Le proxy voit **uniquement** `hôte:port` : il n'impose donc pas la méthode HTTP, le chemin, les paramètres, la taille d'un document ni le type de ressource (GET seul, pas d'envoi de formulaire, pas de téléversement). Ces règles restent celles du moteur navigateur (couche C) et du conteneur (couche D), jamais la seule défense. Sans interception TLS ni certificat racine personnalisé, une fois le tunnel ouvert, tout ce qui passe vers l'hôte autorisé est chiffré de bout en bout : le plafond d'octets et la durée sont les seules bornes côté proxy.
+
+### 7.4 Critères d'arrêt du jalon 14.2
+
+Un seul cas qui **établit** une connexion sortante vers une destination non listée, non publique, sur un autre port, ou après un arrêt d'urgence, suffit à stopper : on corrige, on ajoute le cas de régression, on relance **tout** le niveau L2 et les mutations.

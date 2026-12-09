@@ -227,7 +227,11 @@ export function egressGate(status) {
   if (status.halted) reasons.push('emergency_stop');
   if (status.recovering) reasons.push('recovering');
   if (!status.tracking || typeof status.tracking !== 'object') reasons.push('registry_missing');
-  else if (Number(status.tracking.writeErrors) > 0) reasons.push('registry_write_errors');
+  else {
+    if (Number(status.tracking.writeErrors) > 0) reasons.push('registry_write_errors');
+    // Un processus lancé sans inscription au registre (Chromium dont le numéro n'a pas pu être relevé) : impossible de le retrouver après un plantage (condition C2).
+    if (Number(status.tracking.unregistered) > 0) reasons.push('unregistered_processes');
+  }
   const r = status.recovery;
   if (!r || typeof r !== 'object') { if (!status.recovering) reasons.push('recovery_pending'); }
   else {
@@ -312,6 +316,8 @@ export function createEgressPolicy({
       return p && p.until > now() ? { address: p.address, family: p.family } : null;
     },
     endSession(session) { for (const k of [...pins.keys()]) if (k.startsWith(`${session}\u0000`)) pins.delete(k); },
+    // Arrêt d'urgence : toutes les épingles sont oubliées (aucune adresse validée avant l'arrêt ne survit à la reprise).
+    reset() { pins.clear(); },
     journal: () => log.map((e) => ({ ...e })),
     allowlist: () => [...list]
   };

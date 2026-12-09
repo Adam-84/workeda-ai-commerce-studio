@@ -7,7 +7,7 @@ const read = new Set(['status', 'tabs', 'screenshot', 'metrics']);
 const control = new Set(['take', 'release', 'pause', 'resume', 'navigate', 'newTab', 'closeTab', 'pointer', 'type', 'click', 'fill', 'scroll']);
 const rights = new Set(['view', 'control', 'stop']);
 
-export function createBrowserAccess({ passwordHash, origin, engine, now = Date.now, sessionTtlMs, onHalt = null }) {
+export function createBrowserAccess({ passwordHash, origin, engine, now = Date.now, sessionTtlMs, onHalt = null, egress = () => null }) {
   const grants = new Map(), hashes = new Map(), ownerWatches = new Map();
   function endOwner(id) {
     const current = ownerWatches.get(id);
@@ -63,11 +63,14 @@ export function createBrowserAccess({ passwordHash, origin, engine, now = Date.n
     return { id, owner: false, grant, signal: grant.controller.signal, check };
   }
 
+  function egressView() { try { const s = egress(); return s ? { ...s, journal: Array.isArray(s.journal) ? s.journal.slice(-12) : [] } : null; } catch { return null; } }
+
   function dispatch(actor, route, data) {
     actor.check();
     if (route === 'overview') {
       const current = engine.overview();
-      if (actor.owner) return { ...current, access: { owner: true }, grants: [...grants.values()]
+      // État de la sortie réseau (proxy, porte de sécurité, refus, trafic) : RÉSERVÉ au propriétaire. Jamais de jeton, d'adresse IP de destination ni d'en-tête ; un spectateur n'en reçoit rien.
+      if (actor.owner) return { ...current, egress: egressView(), access: { owner: true }, grants: [...grants.values()]
         .map(({ id, session, permissions, until }) => ({ id, session, permissions, until })) };
       const sessions = current.sessions.filter(session => session.id === actor.grant.session).map(session =>
         actor.grant.permissions.includes('view') ? { ...session, agent: null } : { id: session.id, profile: session.profile, state: session.state, tabs: [] });

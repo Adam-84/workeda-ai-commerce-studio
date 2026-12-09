@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runClaude as realClaude, fichePrompt, ownerInstructionsFor, systemPrompt, haltedError } from './claude-reply.js';
 import { STOP_TIMINGS, isAlive } from './process-control.js';
+import { egressGate } from './egress-policy.js';
 import { MCP_SERVER, TOOL_NAMES, mcpName } from './browser-bridge-tools.js';
 import { browserWorkflows } from './browser-workflows.js';
 import { scrubContacts } from './catalog-privacy.js';
@@ -40,7 +41,7 @@ export const markFictive = (drafts) => drafts.map((d) => ({
   tags: [...new Set([...(Array.isArray(d.tags) ? d.tags.filter((t) => typeof t === 'string') : []), 'simulation', 'fictif'])].slice(0, 10)
 }));
 
-export function createOrchestrator({ studio, profiles = () => [], runner = realClaude, memoryFor = () => '', maxActive = LIMITS.maxActive, pumpEveryMs = 0, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', browserBridge = null, bridgeUrl = () => '', stop: stopOptions = {}, stopBoundMs = null, processRegistry = null } = {}) {
+export function createOrchestrator({ studio, profiles = () => [], runner = realClaude, memoryFor = () => '', maxActive = LIMITS.maxActive, pumpEveryMs = 0, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', browserBridge = null, bridgeUrl = () => '', stop: stopOptions = {}, stopBoundMs = null, processRegistry = null, egressProxy = null } = {}) {
   const comm = studio.comm;
   const fictive = comm.scenario === 'fictive'; // essai fictif : aucun web, catalogue ni intégration, même si une tâche en base les réclamait
   // Navigateur Archipel : uniquement en simulation, pour une tâche dont le propriétaire a autorisé la lecture web, chez un agent formé à la navigation.
@@ -61,7 +62,10 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
   const alive = stopOptions.alive ?? ((pid) => isAlive(pid));
   let halted = false, epoch = 0, controller = new AbortController(), stopping = null, lastStop = null, lateDiscarded = 0;
   const runInfo = new Map(); // runId → { pids, report } : processus lancés par Archipel pour cette exécution (jamais ceux de l'utilisateur)
-  try { const saved = comm.getMeta?.(STOP_FLAG); if (saved) { halted = true; controller.abort(); lastStop = { ...JSON.parse(saved), persisted: true }; } } catch { /* indicateur illisible : pas d'arrêt hérité */ }
+  let stopStateUnknown = false;
+  try { const saved = comm.getMeta?.(STOP_FLAG); if (saved) { halted = true; controller.abort(); lastStop = { ...JSON.parse(saved), persisted: true }; } } catch { /* indicateur illisible : pas d'arrêt hérité pour les exécutions ; la SORTIE RÉSEAU, elle, reste fermée (état d'arrêt invérifiable) */ stopStateUnknown = true; }
+  // Un arrêt d'urgence conservé après un redémarrage (ou un état d'arrêt invérifiable) maintient la sortie réseau fermée : seule la reprise confirmée par le propriétaire la rouvre.
+  if (halted || stopStateUnknown) egressProxy?.halt?.(halted ? 'arrêt d’urgence conservé après le redémarrage' : 'état d’arrêt invérifiable');
   const newGate = () => { const gate = { epoch, signal: controller.signal }; gate.dead = () => halted || gate.epoch !== epoch; return gate; };
   // ctx : identité de l'exécution (tâche, agent, mission) ; extra : dossiers temporaires créés pour elle. Le registre durable ne reçoit que ces champs (aucun secret).
   const trackPid = (runId, pid, ctx = null, extra = null) => { if (ctx && processRegistry && runId && Number.isInteger(pid)) { try { void Promise.resolve(processRegistry.register({ runId, pid, ...ctx, dirs: [...(extra?.dirs ?? []), ...(extra?.cwd ? [extra.cwd] : [])].filter(Boolean) })).catch(() => {}); } catch { /* le suivi durable ne bloque jamais une exécution */ } } if (!runId || !Number.isInteger(pid)) return; const info = runInfo.get(runId) ?? { pids: [], report: null }; if (!info.pids.includes(pid)) info.pids.push(pid); runInfo.set(runId, info); if (runInfo.size > 200) runInfo.delete(runInfo.keys().next().value); };
@@ -97,7 +101,10 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     setActivity(task.assigneeId, 'idle', 'Arrêté (arrêt d’urgence)');
   }
 
-  const stopStatus = () => ({ halted, stopping: Boolean(stopping), lateDiscarded, report: lastStop, recovering: Boolean(recovering), recovery: lastRecovery, tracking: processRegistry?.status?.() ?? null, resume: halted ? 'Reprise manuelle du propriétaire requise (confirmation explicite).' : null });
+  // État de sécurité SANS le proxy (la porte de sortie lit cet état : l'inclure créerait une boucle). Le proxy reçoit sa porte ici, une seule fois.
+  const baseStatus = () => ({ halted, stopping: Boolean(stopping), lateDiscarded, report: lastStop, recovering: Boolean(recovering), recovery: lastRecovery, tracking: processRegistry?.status?.() ?? null, resume: halted ? 'Reprise manuelle du propriétaire requise (confirmation explicite).' : null });
+  const stopStatus = () => ({ ...baseStatus(), egress: egressProxy?.status?.() ?? null });
+  egressProxy?.bindGate?.(() => egressGate(baseStatus()));
 
   // --- récupération après un plantage du Studio (Phase 14.0, P1) --------------------------------------------------------------------------------
   // Au démarrage : les processus orphelins enregistrés par le registre durable sont arrêtés SI leur identité est prouvée ; les exécutions interrompues sont closes ; aucune
@@ -123,6 +130,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     const started = Date.now(), repeat = halted && Boolean(lastStop) && !lastStop.persisted, errors = [...(seed.errors ?? [])];
     halted = true;
     try { comm.setMeta?.(STOP_FLAG, JSON.stringify({ at: new Date().toISOString(), reason })); } catch (e) { errors.push(`indicateur durable d’arrêt non enregistré : ${short(e.message, 120)}`); }
+    const egress = egressProxy ? egressProxy.halt(reason) : null; // 0. la sortie réseau est coupée EN PREMIER : connexions fermées, autorisations révoquées, résolutions annulées (prérequis P3)
     controller.abort(); // 1. plus aucune nouvelle exécution ; les runners reçoivent l'ordre d'arrêt progressif puis forcé
     const mine = [...active.entries()].map(([key, entry]) => ({ key, ...entry }));
     // 2. missions en attente annulées (une tâche en cours est annulée par son exécution interrompue, ci-dessous)
@@ -161,7 +169,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
       if (info?.report?.errors?.length) errors.push(...info.report.errors.map((m) => `Exécution ${a.runId} : ${m}`));
       runs.push(row);
     }
-    lastStop = { at: new Date().toISOString(), reason, repeat, durationMs: Date.now() - started, graceMs: timings.graceMs, forceMs: timings.forceMs, runs: repeat ? [...lastStop.runs, ...runs] : runs, cancelledTasks: cancelled, browser, residual, errors: [...new Set(errors)], complete: false };
+    lastStop = { at: new Date().toISOString(), egress: egress ?? lastStop?.egress ?? null, reason, repeat, durationMs: Date.now() - started, graceMs: timings.graceMs, forceMs: timings.forceMs, runs: repeat ? [...lastStop.runs, ...runs] : runs, cancelledTasks: cancelled, browser, residual, errors: [...new Set(errors)], complete: false };
     lastStop.complete = lastStop.errors.length === 0 && residual.length === 0;
     try { comm.setMeta?.(STOP_FLAG, JSON.stringify({ at: lastStop.at, reason, complete: lastStop.complete, residual: residual.length })); } catch { /* sans conséquence : l'indicateur initial subsiste */ }
     return stopStatus();
@@ -177,6 +185,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     browserBridge?.resume?.();
     try { comm.setMeta?.(STOP_FLAG, ''); } catch { /* indicateur déjà absent */ }
     halted = false; epoch += 1; controller = new AbortController();
+    egressProxy?.resume?.(); // rouvre la sortie SANS restaurer aucune ancienne autorisation (elles ont été révoquées par l'arrêt)
     lastStop = { ...(lastStop ?? {}), resumedAt: new Date().toISOString() };
     pumpSafely();
     return stopStatus();
@@ -315,7 +324,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
       else if (e?.limit === 'day') { try { comm.setTaskState(task.id, 'queued', short(e.message, 200), { extra: { attempts: Math.max(0, task.attempts - 1) } }); } catch { /* déjà dans un autre état */ } }
       else if (e?.limit === 'root') { try { comm.setTaskState(task.id, 'blocked', short(e.message, 200)); } catch { /* déjà dans un autre état */ } }
       else { try { comm.setTaskState(task.id, 'failed', `Impossible de préparer l’exécution : ${short(e.message, 200)}`); } catch { /* déjà dans un autre état */ } }
-    } finally { clearInterval(heartbeat); if (run) void processRegistry?.finish(run.id); if (active.get(key)?.gate === gate) active.delete(key); }
+    } finally { clearInterval(heartbeat); if (run) void processRegistry?.finish(run.id); egressProxy?.revokeRun?.(run.id); if (active.get(key)?.gate === gate) active.delete(key); }
   }
 
   function fail(task, run, error, inbox = [], observed = null) {
@@ -369,7 +378,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     if (delegations.reused.length) lines.push(`Demandes déjà existantes ou résultats réutilisés : ${delegations.reused.map((t) => comm.nameOf(t.assigneeId)).join(', ')}.`);
     if (delegations.rejected.length) lines.push(`Demandes refusées : ${delegations.rejected.join(' ')}`);
     if (lines.length) comm.postMessage(task.threadId, { kind: 'system', body: lines.join('\n'), taskId: task.id }, { type: 'system' });
-    if (parsed.memory.length && !(task.withIntegrations ?? []).length && studio.memory) { try { const r = studio.memory.propose(agentId, fictive ? markFictive(parsed.memory) : parsed.memory, { missionId: task.missionId }); if (r.created?.length) comm.postMessage(task.threadId, { kind: 'proposal', to: [], body: `${comm.nameOf(agentId)} propose ${r.created.length} souvenir(s) à valider dans le Memory Center (rien n'est enregistré avant votre accord).`, taskId: task.id }, by);
+    if (parsed.memory.length && !(task.withIntegrations ?? []).length && studio.memory) { try { const r = studio.memory.propose(agentId, fictive ? markFictive(parsed.memory) : parsed.memory, { missionId: task.missionId, runId: run.id }); if (r.created?.length) comm.postMessage(task.threadId, { kind: 'proposal', to: [], body: `${comm.nameOf(agentId)} propose ${r.created.length} souvenir(s) à valider dans le Memory Center (rien n'est enregistré avant votre accord).`, taskId: task.id }, by);
       // Une proposition écartée n'est jamais perdue en silence : le propriétaire voit pourquoi (raison seule, jamais le contenu, qui peut être un secret).
       if (r.skipped?.length) comm.postMessage(task.threadId, { kind: 'system', body: `${r.skipped.length} proposition(s) de souvenir de ${comm.nameOf(agentId)} écartée(s) : ${r.skipped.map((s) => `n°${s.index + 1} — ${s.reason}`).join(' ; ')}`.slice(0, 1500), taskId: task.id }, { type: 'system' }); } catch { /* proposition refusée : sans effet sur la tâche */ } }
     for (const id of inbox) comm.markDelivery(id, agentId, 'processed');
@@ -448,7 +457,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
         for (const id of inbox) { try { comm.markDelivery(id, agentId, 'error', e.message); } catch { /* déjà traité */ } }
         try { comm.postMessage(threadId, { kind: 'system', body: `${a.name} n'a pas pu répondre : ${short(e.message, 300)}` }, { type: 'system' }); } catch { /* fil clos */ }
         setActivity(agentId, 'blocked', short(e.message, 120));
-      } finally { void processRegistry?.finish(run.id); if (active.get(key)?.gate === gate) active.delete(key); }
+      } finally { void processRegistry?.finish(run.id); egressProxy?.revokeRun?.(run.id); if (active.get(key)?.gate === gate) active.delete(key); }
     })().finally(() => { inflight.delete(p); pumpSafely(); });
     inflight.add(p);
     return { started: true, runId: run.id, agentId, threadId };
@@ -462,8 +471,9 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     activity: () => ({ active: [...active.values()].map(({ gate, ...a }) => a), maxActive, lastPump, runs: comm.activeRuns(), halted, recovering: Boolean(recovering) }),
     recovery: () => recovering ?? Promise.resolve(lastRecovery),
     start() {
+      if (egressProxy && !processRegistry && !halted && !stopStateUnknown) egressProxy.open?.();
       comm.recover(processRegistry ? { autoResume: false } : undefined); // avec un registre durable, aucune mission interrompue n'est remise en file d'elle-même
-      if (processRegistry && !recovering) recovering = recoverOrphans().catch((e) => { lastRecovery = { at: new Date().toISOString(), error: short(String(e?.message ?? e), 200), interrupted: [], residual: [], unidentified: [], corrupt: [], terminated: 0, released: { dirs: 0, entries: 0 }, errors: [short(String(e?.message ?? e), 200)], complete: false }; return lastRecovery; }).finally(() => { recovering = null; pumpSafely(); });
+      if (processRegistry && !recovering) recovering = recoverOrphans().then((r) => { if (!halted && !stopStateUnknown) egressProxy?.open?.(); return r; }).catch((e) => { lastRecovery = { at: new Date().toISOString(), error: short(String(e?.message ?? e), 200), interrupted: [], residual: [], unidentified: [], corrupt: [], terminated: 0, released: { dirs: 0, entries: 0 }, errors: [short(String(e?.message ?? e), 200)], complete: false }; return lastRecovery; }).finally(() => { recovering = null; pumpSafely(); });
       if (pumpEveryMs > 0 && !timer) { timer = setInterval(pumpSafely, pumpEveryMs); timer.unref?.(); } pump(); return this;
     },
     stop() { if (timer) clearInterval(timer); timer = null; }

@@ -2,7 +2,7 @@
 import {
   LEVELS, KINDS, NATURES, STATES, CONFIDENCES, VISIBILITIES, NATURE_HINT, CONFIRM_TEXT,
   levelLabel, kindLabel, natureLabel, stateLabel, confidenceLabel, visibilityLabel, freshnessLabel, scopeLabel, importanceLabel,
-  filterMemory, tagsOf, departmentsOf, stateActions, sourceLine, sourcesText, buildPayload, actionLabel, actorLabel, statsLine, contextSummary
+  filterMemory, tagsOf, departmentsOf, stateActions, originOf, sourceLine, sourcesText, buildPayload, actionLabel, actorLabel, statsLine, contextSummary
 } from './memory-view.js';
 
 const enc = encodeURIComponent;
@@ -54,7 +54,7 @@ export function agentMemoryTab({ ui, agent, ref, openItem }) {
 }
 
 // ---------- Memory Center ----------
-export function memoryCenter({ ui, agents = [], departments = [], missions = [], refOf, openAgent, initial = null }) {
+export function memoryCenter({ ui, agents = [], departments = [], missions = [], refOf, openAgent, openMission = null, initial = null }) {
   const { h, get, send, announce, tabset, field } = ui;
   const library = h('div');
   const nameByRef = new Map(agents.map((a) => [refOf(a), a.name]));
@@ -135,7 +135,8 @@ export function memoryCenter({ ui, agents = [], departments = [], missions = [],
       h('h3', {}, 'Sources'),
       item.sources.length ? h('ul', {}, item.sources.map((s) => (s.url ? h('li', {}, s.label, ' · ', h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer' }, s.url), s.note ? ` · ${s.note}` : '') : h('li', {}, sourceLine(s)))))
         : h('p', { class: 'note' }, item.nature === 'fact' ? 'Aucune source.' : 'Aucune source déclarée : traitez ce contenu avec prudence.'),
-      item.source && h('p', { class: 'note' }, `Provenance : ${item.source}`),
+      originOf(item.source).text && h('p', { class: 'note' }, `Provenance : ${originOf(item.source).text}`),
+      originOf(item.source).runId && h('p', { class: 'note memory-origin' }, `Origine : mission ${originOf(item.source).missionId ?? item.missionId ?? 'inconnue'} · exécution ${originOf(item.source).runId}`),
       h('p', { class: 'note' }, 'Archipel ne lit pas les sources : c’est à vous de les vérifier. Une source est une référence que vous déclarez.'),
       h('dl', { class: 'memory-meta' }, meta.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
       status, err, slot,
@@ -226,6 +227,15 @@ export function memoryCenter({ ui, agents = [], departments = [], missions = [],
         announce?.(`${items.length} proposition${items.length > 1 ? 's' : ''} à valider`);
       } catch (x) { put(box, h('p', { class: 'err', role: 'alert' }, x.message)); }
     }
+    // F9 : d'où vient la proposition (mission et exécution de l'agent). Le lien ouvre la mission ; l'identifiant d'exécution sert à retrouver la trace dans le Journal.
+    function originLine(i) {
+      const o = originOf(i.source), missionId = o.missionId ?? i.missionId ?? null;
+      if (!missionId && !o.runId) return null;
+      const mission = missions.find((m) => m.id === missionId);
+      return h('p', { class: 'note memory-origin' }, 'Origine : ',
+        missionId ? (openMission && mission ? h('button', { type: 'button', class: 'link', onclick: () => openMission(mission) }, 'mission « ' + mission.title + ' »') : 'mission ' + (mission ? '« ' + mission.title + ' »' : missionId)) : 'mission inconnue',
+        o.runId ? ' · exécution ' + o.runId : '');
+    }
     function reviewCard(i, reload) {
       const err = h('p', { class: 'err', role: 'alert' });
       const nat = h('select', { 'aria-label': `Nature pour « ${i.title} »` }, NATURES.map(([val, l]) => h('option', { value: val, selected: val === i.nature }, l)));
@@ -237,6 +247,7 @@ export function memoryCenter({ ui, agents = [], departments = [], missions = [],
       return h('li', { class: 'skill-row memory-row' }, h('div', {},
         h('div', { class: 'skill-chips' }, h('button', { type: 'button', class: 'link', onclick: () => { tabs.select?.(0); openDetail(i.id); } }, i.title), natureChip(h, i), h('span', { class: 'chip soft' }, kindLabel(i.kind))),
         h('p', { class: 'note' }, `${scopeLabel(i, { nameOf })}${i.proposedBy ? ` · proposé par ${nameOf(i.proposedBy)}` : ''} · ${dateFr(i.createdAt)}`),
+        originLine(i),
         h('p', { class: 'memory-body' }, i.body),
         i.sources.length > 0 && h('ul', {}, i.sources.map((s) => h('li', {}, sourceLine(s)))),
         h('div', { class: 'row' }, h('label', {}, 'Nature à la validation ', nat),

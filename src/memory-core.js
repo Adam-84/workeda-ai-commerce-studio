@@ -13,6 +13,20 @@ export const VISIBILITIES = ['private', 'department', 'mission', 'company'];
 export const CONFIDENCES = ['low', 'medium', 'high'];
 export const DEFAULT_VISIBILITY = { individual: 'private', department: 'department', company: 'company', mission: 'mission' };
 
+// F9 — provenance d'une proposition d'agent : la mission et l'exécution d'origine sont inscrites en fin du champ « provenance » (aucun changement de schéma ni de format de synchronisation).
+// Le marqueur est reconnu par public/memory-view.js (originOf) ; seuls des identifiants de forme sûre sont acceptés.
+const ORIGIN_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
+export function withOrigin(source, { missionId = null, runId = null } = {}) {
+  const parts = [];
+  if (typeof missionId === 'string' && ORIGIN_ID.test(missionId)) parts.push('mission=' + missionId);
+  if (typeof runId === 'string' && ORIGIN_ID.test(runId)) parts.push('run=' + runId);
+  const strip = (s) => String(s ?? '').replace(/\s*·?\s*origine:\S*$/u, '');
+  if (!parts.length) return strip(source).trim(); // jamais de marqueur d'origine fourni par l'agent lui-même
+  const marker = 'origine:' + parts.join(';');
+  const room = Math.max(0, 200 - marker.length - 3);
+  const base = strip(source).slice(0, room).trim();
+  return base ? base + ' · ' + marker : marker;
+}
 export const LIMITS = { title: 160, body: 4000, tag: 40, tags: 10, sources: 10, sourceLabel: 200, sourceNote: 300, readers: 20 };
 export const STALE_DAYS = 180;      // au-delà, une connaissance non revue est signalée « à revoir » et rétrogradée
 export const HALF_LIFE_DAYS = 120;  // demi-vie de la fraîcheur dans le classement

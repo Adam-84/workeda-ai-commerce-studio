@@ -519,7 +519,7 @@ const UI = { h, get, send, announce, tabset, field, pollComm: () => pollComm() }
 function skillsView(_id, opts = {}) { return skillsCenter({ ui: UI, openAgent: (id) => show('agent', id, { tab: 'Skills' }), initial: opts.skill ?? null }); }
 const agentRef = (a) => state.profiles.get(a.id)?.slug ?? `id:${a.id}`;
 function memoryView(_id, opts = {}) {
-  return memoryCenter({ ui: UI, agents: state.agents, departments: state.departments.map((d) => d.name), missions: state.missions, refOf: agentRef, initial: opts.item ?? null });
+  return memoryCenter({ ui: UI, agents: state.agents, departments: state.departments.map((d) => d.name), missions: state.missions, refOf: agentRef, openMission: (m) => show('agent', m.assigned_to, { tab: 'Missions' }), initial: opts.item ?? null });
 }
 function automationsView() { return automationCenter({ ui: UI, setLeave: (fn) => { closeHook = fn; }, openMission: async (id) => { const t = await send('POST', '/api/comm/threads', { kind: 'mission', missionId: id }); show('comm', 'center', { thread: t.id }); } }); }
 function accountsView() { return accountCenter({ h, profiles: [...state.profiles.values()], onLeave: fn => { closeHook = fn; } }); }

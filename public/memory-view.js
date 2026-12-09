@@ -78,6 +78,13 @@ export function parseSources(text) {
   });
 }
 export const sourcesText = (sources = []) => sources.map((s) => [s.label, s.url ?? '', s.note ?? ''].join(' | ').replace(/( \| )+$/, '')).join('\n');
+// F9 : origine d'une proposition d'agent (mission et exécution), lue dans le marqueur « origine:mission=…;run=… » écrit par src/memory-core.js (withOrigin).
+export function originOf(source) {
+  const m = /(?:^|\s·\s)origine:((?:mission|run)=[A-Za-z0-9_.:-]{1,64}(?:;(?:mission|run)=[A-Za-z0-9_.:-]{1,64})?)$/u.exec(String(source ?? ''));
+  if (!m) return { text: String(source ?? ''), missionId: null, runId: null };
+  const parts = Object.fromEntries(m[1].split(';').map((p) => p.split('=')));
+  return { text: String(source).slice(0, m.index).trim(), missionId: parts.mission ?? null, runId: parts.run ?? null };
+}
 export function sourceLine(s) {
   return [s.label, s.url, s.note, s.checkedAt ? `vérifiée le ${new Date(s.checkedAt).toLocaleDateString('fr-FR')}` : null].filter(Boolean).join(' · ');
 }

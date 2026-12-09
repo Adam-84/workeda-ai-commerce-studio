@@ -42,3 +42,6 @@
 .browser-settings-form select,.browser-settings-form input{min-width:0;width:100%;box-sizing:border-box}
 .browser-settings-form .note{grid-column:1/-1}
 .chip[data-mode=pooled]{border-style:dashed}
+.browser-egress ul{margin:6px 0 0;padding-left:18px;font-size:12px}
+.browser-egress p{margin:4px 0}
+.browser-egress-halt{color:var(--danger,#ff8a8a);font-weight:600}

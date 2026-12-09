@@ -20,7 +20,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { STOP_TIMINGS, descendantsIn, isAlive, processTable, protectedPid, signalPid } from './process-control.js';
 
 const SCHEMA = 1;
-const KINDS = new Set(['task', 'reply', 'chromium']);
+const KINDS = new Set(['task', 'reply', 'chromium', 'proxy']);
 const STATES = new Set(['running', 'residual']);
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const ARCHIPEL_DIR = /^archipel-(run|mcp)-[A-Za-z0-9_-]{4,16}$/; // dossiers temporaires créés par Archipel (cwd d'une exécution, configuration MCP)
@@ -121,6 +121,31 @@ export function createProcessRegistry({
   }
   const register = (input) => open({ ...input, id: fileId(input.runId), kind: input.kind === 'reply' ? 'reply' : 'task' });
   const attach = (input) => open({ ...input, id: fileId(input.id ?? `chromium-${input.pid}`), kind: 'chromium' });
+
+  // Inscription VÉRIFIÉE (Phase 14.2, condition C2) : contrairement à register/attach (au mieux), le résultat dit si le processus est réellement connu du registre.
+  // « ok » seulement si l'entrée est écrite, relue et valide, et si l'identité (heure de départ + nom) a été relevée. Sinon { ok:false, reason } : l'appelant DOIT refuser de démarrer.
+  async function enroll({ id, kind = 'proxy', pid, mode = null }) {
+    if (closed) return { ok: false, reason: 'registre fermé' };
+    if (kind !== 'proxy') return { ok: false, reason: 'type de processus non pris en charge pour une inscription vérifiée' };
+    const key = fileId(id ?? `proxy-${pid}`), before = writeErrors;
+    let entry;
+    try { entry = await open({ id: key, kind, pid, mode }); } catch (error) { return { ok: false, reason: `inscription impossible : ${String(error?.message ?? error).slice(0, 120)}` }; }
+    if (!entry) return { ok: false, reason: 'numéro de processus invalide' };
+    if (writeErrors !== before) return { ok: false, reason: `écriture du registre en échec : ${lastWriteError ?? 'cause inconnue'}` };
+    if (entry.root.start === null || !entry.root.name) return { ok: false, reason: 'identité du processus non relevée (heure de départ ou nom manquant)' };
+    const back = parse(pathOf(key), key);
+    if (!back.entry || back.entry.root.pid !== entry.root.pid || back.entry.root.start !== entry.root.start) return { ok: false, reason: `relecture du registre en échec (${back.error ?? 'entrée différente'})` };
+    return { ok: true, id: key, pid: entry.root.pid };
+  }
+
+  // Lancements dont l'inscription a échoué (Chromium : le moteur ne peut pas lire le numéro, le registre refuse…). Ils ferment la porte de sortie jusqu'à la fin du processus (clearFailure).
+  const failures = new Map();
+  let lastRegistrationError = null;
+  function noteFailure(id, message) {
+    lastRegistrationError = String(message ?? 'inscription impossible').slice(0, 160);
+    failures.set(String(id).slice(0, 64), lastRegistrationError);
+  }
+  const clearFailure = (id) => failures.delete(String(id).slice(0, 64));
   function addDir(id, path) {
     const entry = live.get(fileId(id)), ok = safeDir(path);
     if (entry && ok && !entry.dirs.includes(ok)) { entry.dirs.push(ok); write(entry); }
@@ -300,11 +325,11 @@ export function createProcessRegistry({
   }
 
   return {
-    ready, register, attach, addDir, refresh, finish, recover,
+    ready, register, attach, enroll, noteFailure, clearFailure, addDir, refresh, finish, recover,
     settle: async () => { while (pending.size) await Promise.allSettled([...pending]); },
     lastRecovery: () => lastRecovery,
     entries: () => [...live.values()].map((e) => ({ id: e.id, kind: e.kind, runId: e.runId, taskId: e.taskId, state: e.state, pid: e.root.pid, descendants: e.descendants.length })),
-    status: () => ({ tracked: live.size, writeErrors, lastWriteError, dir: basename(dir) }),
+    status: () => ({ tracked: live.size, writeErrors, lastWriteError, unregistered: failures.size, lastRegistrationError, dir: basename(dir) }),
     close: () => { closed = true; clearInterval(timer); timer = null; }
   };
 }
