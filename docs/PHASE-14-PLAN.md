@@ -170,7 +170,7 @@ La PR n° 25 est fusionnée dans `main` (commit `640cebd`). La navigation reste 
 
 | # | Prérequis obligatoire | Preuve attendue (critère de sortie) | Jalon |
 | --- | --- | --- | --- |
-| P1 | **Récupération et arrêt des processus orphelins après un plantage du Studio.** Enregistrer, pour chaque exécution, le numéro et l'heure de départ du processus ; au démarrage, terminer seulement ceux dont l'heure de départ correspond encore (jamais un numéro réutilisé, jamais une session personnelle Claude Code ou Codex) et signaler tout échec. Voir section 8, point 2. | Test : processus Archipel simulé laissé vivant, Studio « redémarré », processus retrouvé et arrêté ; processus voisin et numéro réutilisé intacts ; Windows et Linux | avant 14.1. **Statut (Phase 14.0) : implémenté, prouvé sous Windows (faux Studio tué brutalement, Chromium réel) ; tests Linux écrits, exécution en CI en attente du push autorisé. Voir section 10 et `docs/RAPPORT-PHASE-14-0.md`.** |
+| P1 | **Récupération et arrêt des processus orphelins après un plantage du Studio.** Enregistrer, pour chaque exécution, le numéro et l'heure de départ du processus ; au démarrage, terminer seulement ceux dont l'heure de départ correspond encore (jamais un numéro réutilisé, jamais une session personnelle Claude Code ou Codex) et signaler tout échec. Voir section 8, point 2. | Test : processus Archipel simulé laissé vivant, Studio « redémarré », processus retrouvé et arrêté ; processus voisin et numéro réutilisé intacts ; Windows et Linux | avant 14.1. **Statut (Phase 14.0) : implémenté, prouvé sous Windows (faux Studio tué brutalement, Chromium réel) ; preuve Linux obtenue en CI. Voir section 10 et `docs/RAPPORT-PHASE-14-0.md`.** |
 | P2 | **Filtrage réseau indépendant de Chromium** : la sortie est contrôlée hors du navigateur (réseau Docker `internal`, proxy de sortie, liste blanche par hôte, IP publique après résolution, plafonds), jamais par le seul moteur. | Preuve d'évasion écrite avant le code réseau, exécutée en CI sur Linux dans le conteneur (SSRF après DNS, IPv6, redirections, rebinding, ports non standard) ; arrêt du jalon en cas d'échec | 14.1 à 14.3 |
 | P3 | **Raccordement du futur proxy à l'arrêt d'urgence** : l'arrêt ferme les connexions en cours, retire la liste blanche et refuse toute nouvelle connexion jusqu'à la reprise manuelle. Voir section 8, point 1. | Test : arrêt pendant un transfert ; plus aucun octet ensuite ; reprise manuelle seulement | 14.2 |
 | P4 | **Qualification du confinement Linux en conditions de production** : mêmes `pids_limit`, mémoire, `init`, AppArmor/seccomp, utilisateur non privilégié que la cible (VPS 4 Go / 2 vCPU), sans réglage global de l'hôte ; arrêt d'urgence et arbre de processus prouvés dans ce conteneur. | Rapport de qualification avec mesures sur la cible, banc `tools/browser-linux-attest.mjs` étendu | 14.3 et 14.5 |
@@ -181,7 +181,7 @@ La PR n° 25 est fusionnée dans `main` (commit `640cebd`). La navigation reste 
 
 ## 10. Phase 14.0 — P1 : registre durable et récupération des processus orphelins (9 décembre 2026)
 
-**Statut : implémenté et prouvé sous Windows ; preuve Linux à obtenir par la CI après le push (non autorisé à ce stade).** Rapport : `docs/RAPPORT-PHASE-14-0.md`.
+**Statut : implémenté et prouvé sous Windows et sous Linux (CI verte : Node 838 tests / 0 échec, Chromium réel 56/56).** Rapport : `docs/RAPPORT-PHASE-14-0.md`.
 
 | Élément | Résultat |
 | --- | --- |
@@ -192,7 +192,7 @@ La PR n° 25 est fusionnée dans `main` (commit `640cebd`). La navigation reste 
 | Tests | `test/process-recovery.test.js` (24) et `test/process-recovery-e2e.test.js` (1, Chromium réel) ; 14 tests d'arrêt d'urgence préservés ; suite complète 838/838 sous Windows avec Chromium. |
 
 **Conditions de passage à la Phase 14.1** (toutes à réunir) :
-1. CI Linux verte sur la branche `phase-14/navigation-reelle` avec les 25 nouveaux tests (dont l'arbre de processus réel et la récupération après un faux plantage) : **à obtenir après autorisation du push**.
+1. ~~CI Linux verte sur la branche avec les 25 nouveaux tests~~ : **obtenue**.
 2. Validation du rapport `docs/RAPPORT-PHASE-14-0.md` par le propriétaire.
 3. Les limites listées au rapport (section « Risques restants ») acceptées ou traitées, notamment le suivi des processus d'un Studio dans un conteneur et la fenêtre de quelques centaines de millisecondes avant le relevé de l'identité.
 4. P2, P3 et P4 restent **obligatoires avant toute navigation réelle** ; 14.1 ne les remplace pas.

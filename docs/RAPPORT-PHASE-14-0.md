@@ -11,9 +11,9 @@ Rapport du 9 décembre 2026. Branche `phase-14/navigation-reelle` (depuis `main`
 | Jamais une session personnelle (Claude Code, Codex, VS Code, navigateurs personnels) | **Fait et prouvé** (processus aux noms identiques non enregistrés : intacts) |
 | Signaler tout échec | **Fait** : « résiduel » (arrêt d'urgence posé), « non identifié » (jamais terminé), erreurs listées |
 | Windows | **Prouvé** (suite complète 838/838 avec Chrome ; vrais processus et vrai Chromium) |
-| Linux | **Tests écrits et analyseur `/proc` testé sur des sorties simulées ; exécution réelle en CI Linux EN ATTENTE** du push (aucun push sans votre validation) |
+| Linux | **Prouvé par la CI Linux** (lancement manuel sur la branche, https://github.com/Adam-84/workeda-ai-commerce-studio/actions/runs/48314799096) : les 25 tests P1 réussis, y compris faux Studio tué brutalement et Chromium réel |
 
-**Verdict P1 : satisfait sous Windows, à confirmer sous Linux par la CI.** La Phase 14.1 ne doit pas démarrer avant cette confirmation et votre validation (section 11).
+**Verdict P1 : satisfait sous Windows et sous Linux (CI).** La Phase 14.1 ne doit pas démarrer avant votre validation (section 11).
 
 ## 2. Architecture retenue
 
@@ -116,7 +116,7 @@ Comms Center, onglet **Activité**, section « Sécurité des exécutions » : �
 | Suite sans Chromium, Windows | 838 tests, 808 réussis, 30 ignorés (Chromium), 0 échec |
 | Contrôles statiques Docker | 56/56 (`tools/docker-static-check.mjs`) ; `docker-static.mjs` : 2 Dockerfile, profil seccomp valide. `docker build --check` et `docker compose config` : exécutés par la CI (ils appellent le registre/démon ; non lancés ici) |
 | `actionlint` sur `ci.yml` | sans remarque |
-| CI Linux | **en attente** de l'autorisation du push |
+| CI Linux (ubuntu, lancement manuel du workflow sur la branche) | **verte** : Node 838 tests, 806 réussis, 32 ignorés attendus, 0 échec ; Chromium réel 56/56 ; Docker statique OK. https://github.com/Adam-84/workeda-ai-commerce-studio/actions/runs/48314799096 |
 
 ## 8. Indépendance du nouveau worktree
 `node_modules` était une **jonction** vers le worktree `browser-engine`. Elle a été retirée (`rmdir` sur la jonction : le lien seul, **le dossier cible est intact**, 4 entrées vérifiées avant/après) et remplacée par `npm ci --offline --ignore-scripts` à partir du cache npm (5 paquets, 0 vulnérabilité, verrou `package-lock.json` inchangé). La suite complète a été relancée avec cette installation. Sur une machine neuve : `npm ci --ignore-scripts` (comme la CI).
@@ -136,6 +136,6 @@ Comms Center, onglet **Activité**, section « Sécurité des exécutions » : �
 Aucun développement du proxy réseau (14.2) ni de filtrage réseau (P2, P3, P4 restent entiers). Aucun push, aucune fusion, aucun appel à un modèle, aucun accès Internet par un agent. F7, F8, F9 restent dans la feuille de route.
 
 ## 11. Conditions de passage à la Phase 14.1
-1. CI Linux verte sur la branche avec les 25 nouveaux tests (autorisation du push demandée).
+1. ~~CI Linux verte avec les 25 nouveaux tests~~ : **obtenue** (section 7).
 2. Votre validation de ce rapport et des risques restants (section 9).
 3. P2, P3, P4 restent des prérequis **obligatoires** avant toute navigation réelle.
