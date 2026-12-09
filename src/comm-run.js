@@ -8,7 +8,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runClaude as realClaude, fichePrompt, instructionsPrompt, systemPrompt } from './claude-reply.js';
+import { runClaude as realClaude, fichePrompt, ownerInstructionsFor, systemPrompt } from './claude-reply.js';
 import { MCP_SERVER, TOOL_NAMES, mcpName } from './browser-bridge-tools.js';
 import { scrubContacts } from './catalog-privacy.js';
 import { checkModel, mismatchText, signalReason } from './engines.js';
@@ -98,8 +98,9 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     const peers = canDelegate ? roster().filter((a) => a.id !== task.assigneeId && mayDelegate(profile, a.slug)) : [];
     return {
       web, browser, included, provided: [...(withCatalog ? (catalog?.sourceUrls ?? []) : []), ...(ints?.provided ?? [])],
-      // Les consignes du propriétaire ne partent pas dans une exécution qui lit le web ou le navigateur (même garde que la mémoire ci-dessus : une page piégée ne doit pas pouvoir les faire exfiltrer).
-      system: taskSystemPrompt(fichePrompt(profile, { fictive }) + (web.length || browser ? '' : `\n\n${instructionsPrompt(studio.getInstructions(task.assigneeId))}`), { name: me.name, role: me.role, department: me.department, web: web.length > 0, browser, canDelegate, catalog: withCatalog, integrations: wantsInts }),
+      // Les consignes permanentes privées du propriétaire ne partent pas dans une exécution qui lit le web ou le navigateur (même garde que la mémoire ci-dessus : une page piégée ne doit pas pouvoir les faire exfiltrer).
+      // L'objectif de la mission, la demande, la fiche et les permissions techniques, eux, sont transmis : voir ownerInstructionsFor.
+      system: taskSystemPrompt(fichePrompt(profile, { fictive }) + `\n\n${ownerInstructionsFor(studio.getInstructions(task.assigneeId), { exposed: web.length > 0 || browser })}`, { name: me.name, role: me.role, department: me.department, web: web.length > 0, browser, canDelegate, catalog: withCatalog, integrations: wantsInts }),
       // Nettoyer les textes libres séparément : seuls les blocs réellement projetés conservent leurs identifiants typés.
       prompt: scrubContacts(taskPrompt({ task, requester, deps: depsSafe, thread: recentSafe, memoryText, catalogText: withCatalog ? catalogPrompt(catalog) : '', integrationsText: '', roster: peers, web: web.length > 0, canDelegate, mission })) + (ints?.text || intsNote ? `\n\n${ints?.text || intsNote}` : '')
     };

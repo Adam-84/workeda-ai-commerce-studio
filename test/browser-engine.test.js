@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createBrowserManager } from '../src/browser-engine.js';
+import { instrumentEngine } from './helpers/browser-diagnostics.js';
 
 test('le serveur refuse les profils et les commandes hors contrat', async () => {
   const engine = createBrowserManager({ profiles: ['lucas'] });
@@ -16,10 +17,18 @@ test('le serveur refuse les profils et les commandes hors contrat', async () => 
   await engine.close();
 });
 
+// L'instrumentation ne change aucune assertion : elle enregistre la chronologie et, seulement si le test échoue, écrit un rapport complet (voir helpers/browser-diagnostics.js).
+// Cause établie de l'ancien échec intermittent (rapport 13.8 ter) : le moteur ferme une session seulement LUE (une lecture ne prolonge pas l'inactivité) ; avec une échéance de 5 s
+// fixée dès le départ, la session « ryan » (qui n'agit qu'à l'ouverture) expirait quand le test arrivait à ses lectures après ~6 s. L'échéance par défaut s'applique donc au corps du test ;
+// elle n'est raccourcie qu'au moment d'attendre l'inactivité de « lucas » (voir plus bas), et le contrat d'inactivité a son propre test.
 test('Chromium fictif : capacité, isolation, DOM, reprise et métriques', { skip: !process.env.ARCHIPEL_BROWSER_E2E }, async t => {
-  const engine = createBrowserManager({ profiles: ['lucas', 'ryan', 'harper'],
-    browserChannel: process.env.ARCHIPEL_BROWSER_CHANNEL, idleMs: 5000 });
-  t.after(() => engine.close());
+  const diag = instrumentEngine(t, createBrowserManager({ profiles: ['lucas', 'ryan', 'harper'],
+    browserChannel: process.env.ARCHIPEL_BROWSER_CHANNEL }), { name: 'chromium-fictif', idleMs: 300_000 });
+  t.after(() => diag.engine.close());
+  await diag.guard(() => scenario(t, diag.engine));
+});
+
+async function scenario(t, engine) {
   const request = profile => engine.request({ profile });
   const command = (id, action, args = {}) => engine.command({ id, action, ...args });
   async function waitFor(id, state) {
@@ -82,6 +91,9 @@ test('Chromium fictif : capacité, isolation, DOM, reprise et métriques', { ski
   t.diagnostic(JSON.stringify({ first: b, second: secondSample, totalRssBytes: b.rssBytes + secondSample.rssBytes }));
   await command(second.id, 'stop');
   await waitFor(third.id, 'active');
+  // Jusqu'ici aucune session ne pouvait expirer (échéance d'inactivité par défaut, 5 min) : la durée du test ne dépend plus de l'horloge. On ne raccourcit l'échéance qu'ici,
+  // au minimum que le moteur accepte du propriétaire (10 s, comptées depuis la dernière action de « lucas »), pour exercer l'expiration réelle puis la reprise ci-dessous.
+  engine.configure({ idleMs: 10_000 });
   await waitFor(first.id, 'idle');
   const ended = engine.overview().history.find(item => item.profile === 'lucas');
   assert.equal(ended.state, 'idle');
@@ -90,5 +102,29 @@ test('Chromium fictif : capacité, isolation, DOM, reprise et métriques', { ski
   const reopened = request('lucas');
   const restored = await open(reopened.id);
   assert.match((await command(reopened.id, 'inspect', { tab: restored })).dom, /fixture=1/);
-});
+}
 
+
+// Contrat d'inactivité, établi par le diagnostic du test précédent (rapport 13.8 ter) : le moteur ferme une session qui n'est que LUE.
+// Seule une commande qui agit remet le compteur à zéro (browser-engine.js : « touched »). Le test lit en boucle et exige la fermeture, sans dépendre de la vitesse de la machine
+// (borne haute large, borne basse stricte : jamais fermée avant l'échéance).
+test('le moteur ferme une session seulement observée : une lecture ne prolonge pas l’inactivité', { skip: !process.env.ARCHIPEL_BROWSER_E2E }, async t => {
+  const idleMs = 1500;
+  const engine = createBrowserManager({ profiles: ['ryan'], browserChannel: process.env.ARCHIPEL_BROWSER_CHANNEL, idleMs });
+  t.after(() => engine.close());
+  const { id } = engine.request({ profile: 'ryan' });
+  for (let attempt = 0; attempt < 160 && (await engine.command({ id, action: 'status' })).state !== 'active'; attempt++) await delay(100);
+  const [{ id: tab }] = await engine.command({ id, action: 'tabs' });
+  await engine.command({ id, action: 'navigate', tab, url: 'https://archipel.test/' });
+  const acted = Date.now();
+  let closedAfter = null;
+  while (Date.now() - acted < 10_000) {
+    await delay(250);
+    try { await engine.command({ id, action: 'metrics' }); } catch (error) { assert.ok([404, 409].includes(error.status), 'refus attendu : ' + error.message); closedAfter = Date.now() - acted; break; }
+  }
+  assert.notEqual(closedAfter, null, 'la session aurait dû être fermée malgré les lectures');
+  assert.ok(closedAfter >= idleMs - 100, `fermée trop tôt : ${closedAfter} ms pour une échéance de ${idleMs} ms`);
+  let ended;
+  for (let attempt = 0; attempt < 60 && !(ended = engine.overview().history.find(item => item.profile === 'ryan')); attempt++) await delay(100);
+  assert.equal(ended?.state, 'idle', 'la fin est enregistrée comme une inactivité');
+});

@@ -1,0 +1,128 @@
+# Phase 14 — Plan technique : navigation publique contrôlée et déploiement sur un VPS 4 Go / 2 vCPU
+
+Statut : **plan, rien n'est implémenté ni exécuté**. Rédigé le 9 décembre 2026 à partir de l'état de `feat/browser-engine` après fusion locale des Phases 12 et 13. Aucun achat, aucun accès externe, aucun appel IA n'est nécessaire pour ce document. Chaque jalon ci-dessous demandera votre autorisation avant de toucher à Internet, à un serveur ou à un modèle.
+
+## 0. Point de départ (constaté dans le code)
+
+- Chromium est lancé avec un proxy mort (`http://127.0.0.1:1`), `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1` (aucune résolution DNS), QUIC et WebRTC non proxifié désactivés. Les pages « fictives » sont servies **par le moteur lui-même** (`route.fulfill` sur `https://archipel.test/simulation/…`) : le navigateur n'ouvre aucune connexion réseau. `src/browser-engine.js:31-56`.
+- Conséquence : **aujourd'hui la sécurité réseau est « pas de réseau du tout »**. Dès qu'on autorise une page publique, cette garantie disparaît et il faut un filtrage réseau **indépendant de Chromium** (un défaut de Chromium, de Playwright ou du pont ne doit pas suffire à sortir).
+- Le conteneur bac à sable existe (`deploy/browser-sandbox.*`, `network_mode: none`, seccomp, `cap-drop ALL`, système en lecture seule). Il faudra lui ouvrir une sortie, et uniquement celle-là.
+- Les outils web `WebSearch`/`WebFetch` des agents (hors simulation) passent par la CLI Claude, pas par notre moteur : ils ne seront **pas** couverts par ce filtrage. À traiter explicitement (voir 1.7).
+
+## 1. Filtrage réseau indépendant de Chromium
+
+Principe : trois couches, chacune suffisante pour bloquer seule les cas graves ; aucune ne se fie à une autre.
+
+| Couche | Rôle | Dépend de Chromium ? |
+| --- | --- | --- |
+| A. Proxy de sortie dédié (processus séparé, conteneur séparé) | Seul point de sortie : liste blanche de domaines, résolution DNS faite par lui, refus des IP non publiques, plafonds d'octets et de durée | Non |
+| B. Pare-feu du conteneur navigateur (nftables / réseau Docker `internal`) | Le conteneur navigateur ne peut joindre **que** le proxy (IP et port fixes). Tout le reste est jeté, IPv4 **et** IPv6 | Non |
+| C. Moteur (Playwright `route`) | Refus précoce, journal lisible, mêmes règles que A | Oui (confort, jamais la seule défense) |
+
+### 1.1 Navigation publique autorisée
+- **Liste blanche de domaines par service**, tenue par le propriétaire, vide par défaut (le défaut actuel « aucun service réel » reste). Chaque entrée : domaine exact (pas de joker nu), schéma `https` seul, ports 443 (et 80 seulement pour redirection vers https), lecture seule (méthode `GET`/`HEAD` ; aucune soumission de formulaire, comme aujourd'hui).
+- **Un jeton d'exécution par session** déjà existant (`browser-bridge`) : le proxy n'accepte que les connexions portant le jeton de la session (en-tête `Proxy-Authorization`), ce qui interdit à un autre processus du conteneur d'emprunter la sortie.
+- Redirections : chaque saut est **re-validé** (domaine autorisé, IP publique), plafond de 5 sauts ; une redirection vers un autre domaine non listé est refusée et signalée à l'agent comme « hors périmètre ».
+- Premier périmètre proposé : **une seule page publique contrôlée** appartenant au propriétaire (déjà évoquée au rapport 13.7 quinquies, « second sur page publique contrôlée ») avant tout concurrent réel.
+
+### 1.2 Protection SSRF
+Le risque : une page, une redirection ou un nom de domaine amène le navigateur (ou le proxy) à joindre un service interne.
+- Refuser, **après résolution**, toute adresse : boucle locale (`127.0.0.0/8`, `::1`), privée (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), lien local (`169.254/16` — dont les métadonnées cloud `169.254.169.254` —, `fe80::/10`), partagée opérateur (`100.64/10`), multicast, réservée, non spécifiée (`0.0.0.0`, `::`), documentation et benchmarking, et les **formes détournées** : IPv4 mappée en IPv6 (`::ffff:a.b.c.d`), NAT64 (`64:ff9b::/96`), 6to4/Teredo, nombres décimaux/octaux/hexadécimaux (`2130706433`, `0x7f.1`), crochets et zone (`[fe80::1%eth0]`), points finaux (`example.com.`), IDN/punycode.
+- Valider sur l'adresse **réellement utilisée pour la connexion**, pas sur celle vérifiée avant.
+- Refuser `user:pass@`, les schémas autres que `https`, les ports hors liste, les noms sans point (`localhost`, noms de service Docker), les suffixes `.local`, `.internal`, `.lan`.
+- Tests : une table d'adresses hostiles (au moins 60 cas), exécutée contre le **module de décision seul** (sans réseau), puis contre le proxy réel local avec des serveurs factices sur `127.0.0.1` / `::1` / une IP du sous-réseau Docker.
+
+### 1.3 Contrôle DNS et IPv4/IPv6
+- **Le navigateur ne résout rien** (garde `MAP * ~NOTFOUND`) : il demande au proxy `CONNECT hôte:443` ; le proxy résout, valide et se connecte **par IP**. Aucune confiance dans le résolveur du conteneur navigateur.
+- **Anti-rebinding** : une seule résolution par connexion, l'IP validée est celle utilisée ; cache DNS du proxy avec TTL court et IP épinglée pour la durée de la session ; le nom présenté à TLS (SNI) et l'en-tête `Host` doivent rester celui du domaine autorisé.
+- Résolveur du proxy : un résolveur public fixe (configuré), sans domaine de recherche, avec validation du nombre de réponses (maximum 8), de la taille et du délai (2 s). Journal des résolutions refusées.
+- **IPv6** : décision à prendre : (a) le désactiver dans le conteneur navigateur et le proxy (le plus simple et le plus sûr au départ, au prix de quelques sites v6-seuls) ou (b) l'autoriser avec les mêmes filtres. **Recommandation : (a) pour la première version**, avec test qui prouve qu'aucune socket AF_INET6 sortante n'est possible. Les règles de pare-feu couvrent quand même `ip6tables`/`nft` au cas où.
+
+### 1.4 Plafonds de ressources côté réseau
+- Octets reçus par session (déjà `limits.bytes` pour les aperçus : étendre au trafic réel), par page, par jour et par agent ; durée maximale d'une réponse ; taille maximale d'un document (par ex. 3 Mo) ; nombre de requêtes par page (par ex. 80).
+- Coupure franche, journal, et message clair à l'agent (« plafond de trafic atteint »), jamais de réessai automatique.
+
+### 1.5 Contenu bloqué pour économiser la bande passante
+- Types de ressources **refusés par défaut** en navigation publique : `media`, `font`, `image` (sauf demande explicite d'une capture), `websocket`, `eventsource`, `manifest`, `other`. Le texte, le DOM et l'accessibilité suffisent aux scénarios actuels.
+- Effet attendu : divisé par 5 à 20 le trafic par page selon le site (**hypothèse à mesurer**, non établie).
+
+### 1.6 Journal et preuve
+- Chaque décision du proxy (autorisée/refusée, domaine, raison, octets) dans un journal borné, **sans** URL complète avec requête, sans en-têtes ni cookies. Le Browser Center affiche refus et totaux.
+- Preuve de non-contournement : test de bout en bout où le navigateur reçoit une page hostile qui tente `fetch('http://169.254.169.254/')`, une redirection, un rebinding simulé, un WebSocket, un `<img src="http://10.0.0.1/">` ; **le journal du pare-feu** (et pas seulement celui du moteur) doit montrer le refus.
+
+### 1.7 Ce que ce filtrage ne couvre pas (à décider)
+- `WebSearch`/`WebFetch` natifs de la CLI Claude : ils sortent depuis le runner. Options : (i) les garder réservés aux tâches non sensibles et hors simulation (état actuel) ; (ii) faire tourner les runners dans un réseau qui n'a, lui aussi, que le proxy ; (iii) les retirer. **Recommandation : (ii) à terme, (i) d'ici là**, dit explicitement dans la documentation.
+
+## 2. Architecture cloud proposée (un seul VPS)
+
+```
+Internet ──443──> Caddy (TLS, auth propriétaire)  ──> Studio (Node)
+                                                       │ API locale (jeton d'exécution)
+                                   réseau « interne »  │
+                            ┌──────────────────────────┴───────────────────┐
+                            │  Pont MCP (dans le Studio)                    │
+                            │  Runner Claude (processus fils, 0 à 2)        │
+                            └───────┬───────────────────────────────────────┘
+                                    │ commandes (HTTP local, jeton)
+                              Conteneur navigateur  (pas d'Internet direct)
+                                    │ seul chemin : proxy de sortie
+                              Conteneur proxy de sortie ──(filtré)──> Internet
+```
+- **Réseaux Docker** : `interne` (Studio ↔ navigateur ↔ proxy, `internal: true`), `sortie` (proxy seul). Le navigateur n'est jamais sur `sortie`.
+- **Studio et runners** : dans le conteneur Studio, utilisateur non privilégié, système en lecture seule, volume `data/` (SQLite). Les runners n'héritent que de l'environnement assaini (`runnerEnv`) et de `--safe-mode`.
+- **Identifiants du compte Claude** : à ne pas copier sur le VPS tant que la question n'est pas tranchée par vous (abonnement personnel sur serveur partagé : conditions d'usage à relire) — **point bloquant, hors périmètre technique**.
+- **Secrets** : fichier d'environnement en lecture seule, hors de l'image et du dépôt ; aucun secret dans les volumes navigateur.
+- **Sauvegardes** : SQLite en mode WAL, sauvegarde quotidienne par `.backup` + chiffrement, rétention 14 jours, test de restauration mensuel ; **jamais** de sauvegarde du profil navigateur.
+- **Observabilité** : journaux JSON bornés (rotation 10 Mo × 5), page d'état (sessions, file, mémoire, refus du proxy, coût du jour), alerte si mémoire disponible < 600 Mo ou processus Chromium orphelin.
+- **Arrêt d'urgence** : un bouton/commande qui ferme les sessions, coupe le proxy et passe le moteur en « arrêté » (déjà testé en local pour les sessions ; à étendre au proxy).
+
+## 3. Dimensionnement d'un VPS 4 Go / 2 vCPU
+
+### 3.1 Ce qui est mesuré (Windows, 12 cœurs, 15,5 Go — **pas** sur la cible)
+| Scénario (2 agents, mode `isolated`) | Pic mémoire total | dont Chromium | dont runners Claude | dont Studio | Pic CPU (cœurs) | CPU moyen (cœurs) |
+| --- | --- | --- | --- | --- | --- | --- |
+| B — deux navigations simultanées | 1 652 Mo (16 + 6 + 2 processus) | 893 Mo | 552 Mo | 139 Mo | 4,52 | 0,47 |
+| C — collaboration (5 exécutions) | 1 177 Mo | 460 Mo | 532 Mo | 123 Mo | 2,09 | 0,07 |
+| D — mémoire (3 exécutions) | 917 Mo | 500 Mo | 267 Mo | 126 Mo | 1,86 | 0,14 |
+Après fermeture : 109 à 111 Mo (Studio seul), zéro processus résiduel.
+
+Réserves : mémoire = *working set* Windows (pages partagées comptées plusieurs fois : borne haute) ; Linux mesuré séparément dans Docker à 1 792 Mo : 401 Mo pour 2 Chromium isolés (rapport 13.7 quinquies, sans runners). Un runner Claude pèse d'après ces mesures environ 90 Mo par processus, avec 3 processus par exécution simultanée (**valeur à confirmer sur Linux**).
+
+### 3.2 Lecture pour 4 Go / 2 vCPU
+- **Mémoire** : pic mesuré 1,0 à 1,7 Go + système et Docker (≈ 0,6 à 0,9 Go) + Caddy et proxy (≈ 0,1 Go) ≈ 2,0 à 2,7 Go : **cela tient avec 1,3 à 2 Go de réserve**, à condition de garder le plafond de 2 navigateurs, `memoryBudgetMb` 3 072 → **à abaisser à ~2 300** sur cette machine, et 1 Go de swap en filet (pas en usage normal).
+- **CPU** : c'est le point **faible**. Les pics mesurés (jusqu'à 4,5 cœurs, au démarrage de Chromium et pendant l'ouverture des pages) dépassent 2 vCPU : sur la cible les démarrages seront **plus lents** (2 à 4 fois, à mesurer) et les durées de mission s'allongeront. Le CPU moyen (0,07 à 0,47 cœur) montre que la charge est faite de pics courts.
+- **Conséquences à tester** : (a) démarrage de 2 Chromium simultanés sur 2 vCPU : délai et échecs `launch_failed` ; (b) 1 seul démarrage à la fois (sérialiser) ; (c) `cpuBudgetPct` du moteur (existe, désactivé) réglé à ~150 % ; (d) priorité `nice` des runners.
+- **Recommandation** : 4 Go / 2 vCPU est **suffisant pour 2 agents navigateur en alternance**, **pas démontré** pour 2 en parallèle avec runners. Avant d'acheter : un banc sur une machine équivalente (Docker limité à 4 Go / 2 CPU, ce que le compose fait déjà en partie), puis, si vous le décidez, un essai sur un VPS de location horaire. **Je ne loue rien sans votre accord.**
+
+### 3.3 Consommation réelle des runners Claude (à mesurer correctement)
+- Mesuré : ≈ 270 à 550 Mo pour 3 à 6 processus selon le scénario, CPU 0,9 à 1,7 cœur au pic. Non mesuré : coût **par exécution** isolé, durée de démarrage de la CLI, effet de `--safe-mode`, croissance sur de longues missions, tas Node du Studio (pente observée de ~1,6 Mo/min sous charge synthétique, cause non établie).
+- Plan : instantanés de tas (`--heapsnapshot-signal`, 3 prises espacées) pendant un banc de 30 minutes ; profil CPU du démarrage d'un runner ; mesure Linux par `cgroup` (`memory.peak`, `cpu.stat`) plutôt que par PowerShell.
+
+## 4. Stockage et bande passante
+
+- **Disque** : SQLite (quelques dizaines de Mo), profils navigateur **éphémères** (supprimés à la fin de la session, comme aujourd'hui), captures d'écran jamais écrites sur disque en production, journaux bornés. Budget : < 2 Go utilisés au total ; alerte à 70 %.
+- **Rapports d'essai** : `docs/essais/*.json` (≈ 1 700 lignes) restent dans le dépôt, tout nouveau rapport brut passe par le scan de secrets/données personnelles avant commit.
+- **Image du navigateur** : la réduire (≈ 700 Mo aujourd'hui, **à mesurer**) en n'installant que Chromium headless shell ; mise en cache des couches.
+- **Bande passante** : plafonds de 1.4 et blocage de 1.5 ; compression acceptée (`Accept-Encoding: gzip, br`) ; **pas de cache partagé entre sessions** (une page d'un agent ne doit pas alimenter un autre) ; quota mensuel global avec coupure du proxy à 80 % et message au propriétaire.
+- **Coût des modèles** : inchangé (plafonds existants par tâche, par jour, par mission) ; la réutilisation d'une mémoire approuvée a économisé, sur un seul essai (scénario D), 9 appels navigateur, 90 % des tours, 41,7 % du coût et 93,6 % des jetons d'entrée (essai unique, non généralisable).
+
+## 5. Jalons proposés (chacun demande votre accord)
+
+| # | Jalon | Livrable | Sans Internet ? | Sans appel IA ? |
+| --- | --- | --- | --- | --- |
+| 14.1 | Module de décision SSRF/DNS/IP (pur, testé) | `src/egress-policy.js` + table d'au moins 60 adresses hostiles | oui | oui |
+| 14.2 | Proxy de sortie local + serveur factice | `src/egress-proxy.js`, tests contre `127.0.0.1`/`::1`/sous-réseau Docker | oui | oui |
+| 14.3 | Réseau Docker `internal` + pare-feu du conteneur navigateur, preuve par journal du pare-feu | `deploy/*.yaml`, test d'évasion | oui (réseaux locaux Docker) | oui |
+| 14.4 | Plafonds de trafic, blocage des types de ressources, affichage Browser Center | code + tests | oui | oui |
+| 14.5 | Banc Linux 4 Go / 2 CPU (cgroup), instantanés de tas, runners factices puis réels | rapport de dimensionnement | oui avec faux runners | **les runners réels exigent votre accord et un budget** |
+| 14.6 | Première page publique contrôlée appartenant au propriétaire | un scénario, liste blanche d'un domaine | **non** : accès externe, votre accord | oui (faux modèle) puis un appel autorisé |
+| 14.7 | Décision sur les outils web natifs de la CLI (1.7) et les identifiants du compte Claude sur serveur | note de décision | oui | oui |
+
+Ordre : 14.1 → 14.2 → 14.3 → 14.4 puis 14.5, avant tout accès Internet réel (14.6). **Critère d'arrêt** : si la preuve d'évasion de 14.3 échoue ou si le CPU de 14.5 rend 2 vCPU inutilisable, on s'arrête et on redimensionne avant de continuer.
+
+## 6. Risques et questions ouvertes
+1. Un conteneur navigateur avec une sortie, même filtrée, est une surface d'attaque nouvelle : la preuve d'évasion (1.6) est la condition de passage.
+2. Sites qui exigent JavaScript lourd, CAPTCHAs, bannières de consentement : le moteur ne contourne ni CAPTCHA ni détection de robots (règle fixe) ; ces sites seront simplement hors périmètre.
+3. Conditions d'utilisation des sites visités : à vérifier un par un avant toute liste blanche.
+4. Compte Claude sur serveur : voir 2.
+5. Test Chromium intermittent et croissance du tas Node : voir le rapport 13.8 ter (test : cause établie et corrigée) ; ni l'un ni l'autre ne bloque 14.1 à 14.4.
