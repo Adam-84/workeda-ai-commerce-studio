@@ -196,3 +196,22 @@ La PR n° 25 est fusionnée dans `main` (commit `640cebd`). La navigation reste 
 2. Validation du rapport `docs/RAPPORT-PHASE-14-0.md` par le propriétaire.
 3. Les limites listées au rapport (section « Risques restants ») acceptées ou traitées, notamment le suivi des processus d'un Studio dans un conteneur et la fenêtre de quelques centaines de millisecondes avant le relevé de l'identité.
 4. P2, P3 et P4 restent **obligatoires avant toute navigation réelle** ; 14.1 ne les remplace pas.
+
+## 11. Validation du propriétaire (9 décembre 2026) : rapport 14.0 validé, démarrage de la Phase 14.1
+
+**Décision du propriétaire** : le rapport `docs/RAPPORT-PHASE-14-0.md` est validé et le démarrage de la Phase 14.1 est autorisé. Les risques résiduels de la section 9 de ce rapport sont acceptés **temporairement**, **exclusivement** pour poursuivre le développement en environnement fictif et sans accès Internet. **Cette décision n'est pas une acceptation de ces risques pour la mise en production.**
+
+**Règle permanente** : ne jamais arrêter un processus dont la propriété ne peut pas être démontrée.
+
+**Interdits maintenus** : aucune PR, aucune fusion, aucune navigation externe, aucune dépense, aucune exécution d'IA réelle. PAL MCP et le runner autonome Codex restent désactivés ; `isolated` reste le mode par défaut ; deux navigateurs simultanés au plus.
+
+**Conditions OBLIGATOIRES avant toute navigation réelle** (s'ajoutent à P2, P3 et P4, qui restent entiers) :
+
+| # | Condition | Preuve attendue | Jalon |
+| --- | --- | --- | --- |
+| C1 | **Maîtriser la fenêtre d'identification** des processus après leur lancement (aujourd'hui : quelques centaines de millisecondes entre le lancement et le relevé de l'heure de départ ; un plantage dans ce délai laisse un processus « non identifié ») | Mesure de la fenêtre ; réduction ou fermeture par construction (identité relevée avant que le processus puisse agir, ou sortie réseau refusée tant que l'identité n'est pas enregistrée) ; test de plantage dans la fenêtre | avant 14.6 |
+| C2 | **Garantir l'enregistrement** des processus Chromium et du futur proxy, **sans échec silencieux** (aujourd'hui l'observation de Chromium est « au mieux ») | Tout lancement dont l'enregistrement échoue est refusé ou arrêté et signalé ; le proxy de 14.2 s'enregistre au démarrage ; test d'échec d'enregistrement | 14.2 et avant 14.6 |
+| C3 | **Bloquer la sortie réseau si la récupération des processus reste incertaine** (récupération en cours, processus résiduel ou non identifié, erreur d'écriture du registre, arrêt d'urgence actif) | Fonction de décision `egressGate` (livrée en 14.1, testée) branchée sur le proxy en 14.2 : aucune connexion tant que la porte est fermée | 14.1 (fonction), 14.2 (branchement) |
+| C4 | **Démontrer le confinement dans le conteneur Linux de production** (mêmes limites, utilisateur, seccomp/AppArmor, `init`) | Rapport de qualification, voir P4 | 14.3 et 14.5 |
+
+**Plan d'exécution de la 14.1** : (1) documenter cette validation ; (2) rédiger le protocole de preuve d'évasion (`docs/PROTOCOLE-EVASION-RESEAU.md`) **avant toute implémentation** ; (3) écrire d'abord les cas adverses (au moins 60) ; (4) développer `src/egress-policy.js` (décision SSRF, DNS, IP, sans réseau) ; (5) régression complète. Rapport : `docs/RAPPORT-PHASE-14-1.md`.

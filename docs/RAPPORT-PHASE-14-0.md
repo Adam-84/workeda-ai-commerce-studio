@@ -135,7 +135,11 @@ Comms Center, onglet **Activité**, section « Sécurité des exécutions » : �
 ## 10. Ce qui n'a PAS été fait (volontairement)
 Aucun développement du proxy réseau (14.2) ni de filtrage réseau (P2, P3, P4 restent entiers). Aucun push, aucune fusion, aucun appel à un modèle, aucun accès Internet par un agent. F7, F8, F9 restent dans la feuille de route.
 
-## 11. Conditions de passage à la Phase 14.1
+## 11. Validation du propriétaire et conditions de passage à la Phase 14.1
+
+**Validé par le propriétaire le 9 décembre 2026.** Les risques de la section 9 sont acceptés **temporairement et exclusivement** pour le développement en environnement fictif et sans accès Internet ; **ce n'est pas une acceptation pour la mise en production**. Quatre conditions supplémentaires (C1 à C4 : fenêtre d'identification, enregistrement sans échec silencieux, sortie bloquée si la récupération est incertaine, confinement du conteneur de production) sont inscrites comme **obligatoires avant toute navigation réelle** : voir `docs/PHASE-14-PLAN.md`, section 11.
+
+Conditions initiales (état au moment de la validation) :
 1. ~~CI Linux verte avec les 25 nouveaux tests~~ : **obtenue** (section 7).
 2. Votre validation de ce rapport et des risques restants (section 9).
 3. P2, P3, P4 restent des prérequis **obligatoires** avant toute navigation réelle.
