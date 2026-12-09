@@ -196,3 +196,34 @@ Un seul cas qui **établit** une connexion que les règles réseau devaient refu
 - Le laboratoire tourne sous Docker Desktop (noyau WSL2), **pas** sur le VPS de production : L3 est démontré, **L4 ne l'est pas** (qualification 4 Go / 2 vCPU en 14.5).
 - Les règles `nftables` protègent l'espace de noms réseau ; elles ne remplacent ni le confinement Linux du navigateur (P4) ni les règles d'hôte (`DOCKER-USER`) du VPS, à poser et à tester à la qualification.
 - Un tunnel `CONNECT` reste aveugle (méthode, chemin, contenu, téléversement) ; l'hôte autorisé peut être mutualisé (CDN, hébergeur) : le nom autorisé, le SNI et le service réel peuvent diverger.
+
+## 9. Addendum Phase 14.3 bis — chaîne réelle navigateur ⇄ superviseur ⇄ proxy (E21 à E24)
+
+L'addendum 8 prouvait les pare-feux et les services avec des sondes. Le 14.3 bis relie le **vrai** navigateur : tout Chromium du Browser Center est lancé par le superviseur du conteneur « Browser Sandbox », son identité est inscrite durablement par le Studio, et le proxy ne reconnaît **que** les navigateurs que le superviseur atteste.
+
+### 9.1 Invariants supplémentaires
+
+| Invariant | Preuve |
+| --- | --- |
+| Aucun Chromium du Browser Center ne naît hors du superviseur (vérifications privées comprises) quand le superviseur est configuré ; superviseur injoignable = session refusée, jamais de repli local | `AT-15`, `W-1`, `W-2` (vrai `src/server.js`) |
+| Ordre imposé : identité du superviseur vérifiée et inscrite → intention durable → lancement → inscription durable du navigateur → seulement alors le point d'accès → connexion | `W-1`, `SI-1`, `CE-1` |
+| Le proxy ne délivre une autorisation qu'à un navigateur ATTESTÉ (identité = numéro + heure de départ + nom relus, inscrit, dans le périmètre prouvé) ; l'autorisation est liée à son identifiant de lancement | `AT-5`, `AT-8`, `SI-2`, `SI-3`, `E21` |
+| Preuve du superviseur lue PAR LE PROXY (défi aléatoire neuf, secret distinct du Studio), valable ≤ 1,5 s ; preuve fausse = arrêt persistant immédiat ; superviseur muet = la preuve expire seule | `AT-6`, `AT-7`, `E22` |
+| Perte d'un navigateur = révocation de SES autorisations, les autres continuent | `AT-8`, `SI-3`, `CE-3` |
+| Perte du superviseur, Studio vivant = sortie fermée, tunnels coupés (RST), autorisations révoquées | `SI-4`, `SI-7`, `E22` |
+| Arrêt d'urgence = proxy ET périmètre navigateur ; aucun lancement avant la reprise confirmée | `SI-5`, `CE-4`, `E23`, `E23b` |
+| Plantage du Studio avec un navigateur ouvert = périmètre terminé par le superviseur, entrées distantes libérées sans jamais viser un numéro local | `SI-6`, `E24`, `AT-13` |
+
+### 9.2 Cas du laboratoire ajoutés
+
+- **E21** chaîne réelle de bout en bout (Chromium dans le conteneur, registre, attestation, contexte avec l'autorisation liée → ClientHello TLS reçu par le faux serveur depuis l'adresse du proxy ; contexte sans proxy et contexte avec un mauvais mot de passe → rien de plus chez le serveur fictif ; compteurs nftables).
+- **E22** perte du superviseur navigateur alors que le Studio reste actif.
+- **E23 / E23b** arrêt d'urgence pendant un transfert avec un vrai Chromium ; nouvelle chaîne après reprise, ancien jeton mort.
+- **E24** plantage brutal du Studio avec un navigateur ouvert.
+
+### 9.3 Limites assumées (14.3 bis)
+
+- Le conteneur de laboratoire lance Chromium **sans** le bac à sable Chromium (profil seccomp examiné absent) ; la production le garde actif (`chromiumSandbox: true`) : sa qualification est l'objet de la 14.5 (P4/C4).
+- Le superviseur et Chromium partagent le même utilisateur du conteneur : un navigateur entièrement compromis pourrait lire le secret de la lecture de preuve ou tuer le superviseur puis répondre à sa place. Mitigation prévue : utilisateurs distincts et permissions des secrets à la qualification de production ; **non démontrée ici**.
+- L'identité d'un processus (numéro + heure de départ + nom) est relue dans le périmètre du conteneur ; hors Linux (tests L2), elle est synthétique.
+- Aucune navigation réelle : le « serveur externe » est une socket locale ; le TLS n'aboutit pas, seul le premier octet du ClientHello est observé.

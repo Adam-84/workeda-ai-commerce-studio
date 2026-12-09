@@ -32,6 +32,8 @@ export function renderRules(topology) {
     const browserIp = ip4('browserIp', topology.browserIp), studioIp = ip4('studioIp', topology.studioIp);
     const proxyPort = port('proxyPort', topology.proxyPort), controlPort = port('controlPort', topology.controlPort);
     if (proxyPort === controlPort) throw new TypeError('le port du proxy et le port de contrôle doivent différer');
+    const attestPort = topology.attestPort === undefined ? null : port('attestPort', topology.attestPort);
+    if (attestPort !== null && [proxyPort, controlPort].includes(attestPort)) throw new TypeError('le port de la lecture de preuve doit différer des ports du proxy et du contrôle');
     if (!Array.isArray(topology.dns) || topology.dns.length < 1 || topology.dns.length > 4) throw new TypeError('dns : 1 à 4 serveurs désignés requis');
     const dns = topology.dns.map((d, i) => ip4(`dns[${i}]`, d));
     if (new Set([browserIp, studioIp]).size !== 2) throw new TypeError('browserIp et studioIp doivent différer');
@@ -48,6 +50,8 @@ export function renderRules(topology) {
       // DNS : UNIQUEMENT vers le(s) serveur(s) désigné(s) (UDP et TCP 53). Posé avant le refus des plages privées : un résolveur interne désigné par le propriétaire reste possible.
       `    ip daddr { ${dns.join(', ')} } udp dport 53 ct state new counter accept comment "out:dns-udp"`,
       `    ip daddr { ${dns.join(', ')} } tcp dport 53 ct state new counter accept comment "out:dns-tcp"`,
+      // Phase 14.3 bis : lecture de la preuve de vie du superviseur du navigateur — UN seul port, vers l'adresse du conteneur navigateur, posé AVANT le refus des plages privées (172.29/16).
+      ...(attestPort ? [`    ip daddr ${browserIp} tcp dport ${attestPort} ct state new counter accept comment "out:proxy->attest"`] : []),
       '    ip daddr @private4 counter drop comment "out:private"',
       '    tcp dport 443 ct state new counter accept comment "out:https"',
       '    counter drop comment "out:default-drop"'
@@ -56,9 +60,15 @@ export function renderRules(topology) {
     const proxyIp = ip4('proxyIp', topology.proxyIp), studioIp = ip4('studioIp', topology.studioIp);
     const proxyPort = port('proxyPort', topology.proxyPort), supervisorPort = port('supervisorPort', topology.supervisorPort);
     if (proxyIp === studioIp) throw new TypeError('proxyIp et studioIp doivent différer');
+    // Phase 14.3 bis : (a) lecture de preuve — le proxy de sortie seul, sur un port ; (b) serveur du navigateur — le Studio seul, sur 1 à 4 ports. Aucune autre entrée.
+    const attestPort = topology.attestPort === undefined ? null : port('attestPort', topology.attestPort);
+    const wsPorts = topology.wsPorts === undefined ? [] : (Array.isArray(topology.wsPorts) && topology.wsPorts.length >= 1 && topology.wsPorts.length <= 4 ? topology.wsPorts.map((p, i) => port(`wsPorts[${i}]`, p)) : (() => { throw new TypeError('wsPorts : 1 à 4 ports attendus'); })());
+    if ([supervisorPort, proxyPort, ...(attestPort ? [attestPort] : []), ...wsPorts].length !== new Set([supervisorPort, proxyPort, ...(attestPort ? [attestPort] : []), ...wsPorts]).size) throw new TypeError('les ports du superviseur, du proxy, de la preuve et du navigateur doivent tous différer');
     lines.push(...chain('input', 'input', [
       ...common('in'),
       `    ip saddr ${studioIp} tcp dport ${supervisorPort} ct state new counter accept comment "in:studio->supervisor"`,
+      ...(wsPorts.length ? [`    ip saddr ${studioIp} tcp dport { ${wsPorts.join(', ')} } ct state new counter accept comment "in:studio->browser-ws"`] : []),
+      ...(attestPort ? [`    ip saddr ${proxyIp} tcp dport ${attestPort} ct state new counter accept comment "in:proxy->attest"`] : []),
       '    counter drop comment "in:default-drop"'
     ]));
     lines.push(...chain('forward', 'forward', ['    counter drop comment "fwd:default-drop"']));

@@ -161,36 +161,72 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
   }
 
   // Suivi durable (Phase 14.0, P1 ; Phase 14.2, C2) : le numéro du processus principal de Chromium est enregistré pour que le Studio suivant puisse l'arrêter s'il plante.
-  // Un échec d'inscription n'empêche pas le navigateur de fonctionner, mais il n'est PLUS silencieux : il est signalé à l'observateur (processObserver.failed), qui ferme la porte
-  // de sortie réseau tant que ce Chromium vit (processObserver.recovered à sa fermeture). Un Chromium non suivi ne peut pas être retrouvé après un plantage du Studio.
+  // Avec une intention durable, un échec d'inscription ferme Chromium avant qu'une session puisse l'utiliser.
   let launchSeq = 0;
+  const remoteBrowsers = new WeakSet(); // navigateurs du conteneur « Browser Sandbox » : leurs numéros de processus n'existent pas ici, jamais lus dans /proc local
   // Phase 14.3 (C1) : l'intention de lancement est écrite durablement AVANT la création de Chromium (balise en argument et en variable d'environnement). Pas d'intention = pas de lancement.
   async function launchObserved(mode) {
     const intent = processObserver?.intend ? processObserver.intend({ mode }) : null;
     if (intent && intent.ok === false) throw new Error('Lancement de Chromium refusé : ' + String(intent.reason ?? 'intention non enregistrée').slice(0, 160));
     let server;
-    try { server = await launcher(browserChannel, intent ? { arg: intent.arg, env: intent.env } : undefined); } catch (error) { try { intent?.abandon?.(); } catch { /* sans effet */ } throw error; }
+    try { server = await launcher(browserChannel, intent ? { arg: intent.arg, env: intent.env, launchId: intent.launchId } : undefined); } catch (error) { try { intent?.abandon?.(); } catch { /* sans effet */ } throw error; }
     return observe(server, mode, intent);
   }
+  // Navigateur lancé par le SUPERVISEUR du conteneur « Browser Sandbox » (Phase 14.3 bis) : son numéro de processus n'existe que dans CE conteneur. L'inscription durable (registre du Studio) est
+  // exigée AVANT toute connexion : sans intention, sans reçu vérifié ou sans connexion, le navigateur est fermé et la session refusée. Aucun repli sur un lancement local.
+  async function observeRemote(server, mode, intent) {
+    const launch = server.remote;
+    const refuse = async (reason) => {
+      const failure = 'remote-' + (launch?.launchId ?? 'inconnu');
+      try { processObserver?.failed?.({ id: failure, mode, reason: String(reason).slice(0, 160) }); } catch { /* sans effet */ }
+      let dead = false;
+      try { dead = (await server.kill()) === true; } catch { dead = false; }
+      try { processObserver?.closedRemote?.(launch?.launchId); } catch { /* sans effet */ }
+      // La porte de sortie reste fermée tant que l'arrêt du navigateur n'est PAS confirmé par le superviseur (sinon : un navigateur non suivi pourrait vivre).
+      if (dead) { try { intent?.abandon?.(); } catch { /* sans effet */ } try { processObserver?.recovered?.(failure); } catch { /* sans effet */ } }
+      throw invalid('Chromium refusé : inscription non vérifiée.', 503);
+    };
+    if (!processObserver?.openedRemote || !intent) return refuse('inscription durable impossible (observateur ou intention absents)');
+    let receipt = null;
+    try { receipt = await processObserver.openedRemote({ launchId: launch.launchId, instanceId: launch.instanceId, pid: launch.pid, start: launch.start, mode }); } catch { receipt = null; }
+    if (receipt?.ok !== true) return refuse('le registre a refusé l’inscription du navigateur');
+    try { await server.connect(); } catch (error) { return refuse(error?.message ?? 'connexion au navigateur impossible'); }
+    const closeOnce = (() => { let done = false; return () => { if (done) return; done = true; try { processObserver.closedRemote?.(launch.launchId); } catch { /* sans effet */ } }; })();
+    const kill = server.kill;
+    server.kill = async (...args) => { try { return await kill.apply(server, args); } finally { closeOnce(); } };
+    server.browser?.once?.('disconnected', closeOnce);
+    if (server.browser) remoteBrowsers.add(server.browser);
+    return server;
+  }
   async function observe(server, mode, intent = null) {
-    if (!processObserver || !server?.browser?.newBrowserCDPSession) { try { intent?.abandon?.(); } catch { /* sans effet */ } return server; }
+    if (server?.remote) return observeRemote(server, mode, intent);
+    if (!processObserver) return server;
     const launchId = 'launch-' + (++launchSeq);
-    const failed = (reason) => { try { processObserver.failed?.({ id: launchId, mode, reason: String(reason ?? 'inscription impossible').slice(0, 160) }); } catch { /* l'observateur ne doit pas casser le lancement */ } };
+    const failed = (reason) => { registrationError = reason; try { processObserver.failed?.({ id: launchId, mode, reason: String(reason ?? 'inscription impossible').slice(0, 160) }); } catch { /* l'observateur ne doit pas casser le lancement */ } };
     const recovered = () => { try { processObserver.recovered?.(launchId); } catch { /* sans conséquence */ } };
     let pid = null;
+    let registrationError = null;
     try {
       const cdp = await server.browser.newBrowserCDPSession();
       try {
         const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
         pid = processInfo.find(info => info.type === 'browser')?.id;
         if (!(Number.isSafeInteger(pid) && pid > 0)) { pid = null; failed('numéro du processus Chromium introuvable'); }
-        else if (!(await processObserver.opened({ pid, mode, launchId: intent?.launchId ?? null }))) { failed('le registre a refusé l’inscription de Chromium'); }
+        else {
+          const receipt = await processObserver.opened({ pid, mode, launchId: intent?.launchId ?? null });
+          if (intent ? receipt?.ok !== true : !receipt) failed('le registre a refusé l’inscription de Chromium');
+        }
       } finally { await cdp.detach().catch(() => {}); }
     } catch (error) { failed(error?.message ?? 'lecture du processus Chromium impossible'); }
     const closeOnce = (() => { let done = false; return () => { if (done) return; done = true; if (pid) void Promise.resolve(processObserver.closed?.(pid)).catch(() => {}); recovered(); }; })();
     const kill = server.kill;
     if (typeof kill === 'function') server.kill = async (...args) => { try { return await kill.apply(server, args); } finally { closeOnce(); } };
-    server.browser.once?.('disconnected', closeOnce);
+    server.browser?.once?.('disconnected', closeOnce);
+    if (registrationError && intent) {
+      await kill.call(server);
+      closeOnce();
+      throw invalid('Chromium refusé : inscription non vérifiée.', 503);
+    }
     return server;
   }
 
@@ -476,7 +512,7 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
           sum + Math.max(0, seconds - (previous.byPid.get(pid) ?? 0)), 0) : null;
         session.sample = { at, byPid };
         return session.metric = { cpuSeconds, cpuCores: delta === null ? null : delta * 1000 / (at - previous.at),
-          rssBytes: pids.length ? await rssBytes(pids) : null, processes: pids.length, shared: session.mode === 'pooled' };
+          rssBytes: pids.length && !remoteBrowsers.has(session.browser) ? await rssBytes(pids) : null, processes: pids.length, shared: session.mode === 'pooled' };
       } finally { await cdp.detach().catch(() => {}); }
     }
 
@@ -700,7 +736,7 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
   // Comptes du propriétaire : processus séparé et sans ticket, capture, DOM ou outils agent.
   async function verifyPrivate({ origin, cookies, signal }) {
     drop();
-    if (closed || active >= settings.maxIsolated) throw invalid('Aucun créneau navigateur disponible.', 503);
+    if (closed || active >= settings.maxIsolated || active + (host?.sessions.size ?? 0) >= settings.maxSessions) throw invalid('Aucun créneau navigateur disponible.', 503);
     if (!['https://accounts.archipel.test', 'https://analytics.archipel.test'].includes(origin)) throw invalid('Domaine privé interdit.', 403);
     if (process.env.DEBUG || process.env.PWDEBUG || process.env.DEBUG_FILE) throw invalid('Diagnostic Playwright incompatible avec une session privée.', 409);
     signal.throwIfAborted();
@@ -712,7 +748,7 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
     combined.addEventListener('abort', abort);
     const runPrivate = async () => {
       try {
-        server = await launchSandbox(browserChannel);
+        server = await launchObserved('isolated');
         combined.throwIfAborted();
         const browser = server.browser;
         const context = await browser.newContext({ acceptDownloads: false, serviceWorkers: 'block' });
@@ -828,7 +864,7 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
         cdp = await target.browser.newBrowserCDPSession();
         const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
         const pids = [...new Set(processInfo.map(info => info.id))].filter(pid => Number.isSafeInteger(pid) && pid > 0);
-        out.push({ kind: target.kind, sessions: target.sessions, processes: pids.length, pids, cpuSeconds: processInfo.reduce((sum, info) => sum + info.cpuTime, 0), rssBytes: !cpuOnly && pids.length ? await rssBytes(pids) : null });
+        out.push({ kind: target.kind, sessions: target.sessions, processes: pids.length, pids, cpuSeconds: processInfo.reduce((sum, info) => sum + info.cpuTime, 0), rssBytes: !cpuOnly && pids.length && !remoteBrowsers.has(target.browser) ? await rssBytes(pids) : null });
       } catch { out.push({ kind: target.kind, sessions: target.sessions, error: true }); } finally { await cdp?.detach().catch(() => {}); }
     }
     return out;

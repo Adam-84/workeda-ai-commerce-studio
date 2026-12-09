@@ -1,0 +1,250 @@
+{
+ "total": 39,
+ "invalid": [
+  "es-preuve-defi",
+  "es-preuve-session-du-studio",
+  "es-preuve-valide",
+  "es-preuve-autre-instance"
+ ],
+ "survivors": [
+  "es-porte-preuve-autre-session",
+  "es-reprise-garde-la-preuve",
+  "en-distant-lecture-locale"
+ ],
+ "results": [
+  {
+   "id": "ss-ready-sans-identite",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-ready-sans-porte",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-point-d-acces-au-lancement",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-attest-non-inscrits",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "ss-attest-nom-du-processus",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-attest-sans-perimetre",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-preuve-deux-navigateurs",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-delai-d-inscription",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "es-preuve-expiration",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "es-preuve-revocation-par-navigateur",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "ss-ready-n-inscrit-pas",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 9
+  },
+  {
+   "id": "es-porte-sans-preuve",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 6
+  },
+  {
+   "id": "es-autorisation-sans-navigateur-atteste",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 4
+  },
+  {
+   "id": "es-porte-preuve-autre-session",
+   "file": "src/egress-service.js",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "es-arret-garde-la-preuve",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-reprise-garde-la-preuve",
+   "file": "src/egress-service.js",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "es-preuve-injoignable-ferme-tout-de-suite-pas",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "sc-lancement-sans-bail-ouvert",
+   "file": "src/sandbox-client.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "sc-identite-init",
+   "file": "src/sandbox-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "sc-identite-espace-pid",
+   "file": "src/sandbox-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "sc-bail-ignore-arret-local",
+   "file": "src/sandbox-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "sc-arret-non-synchrone",
+   "file": "src/sandbox-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "sc-bail-porte-non-branchee",
+   "file": "src/sandbox-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "rg-navigateur-sans-intention",
+   "file": "src/process-registry.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "sc-inscription-durable-ignoree",
+   "file": "src/sandbox-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "rg-navigateur-sans-relecture",
+   "file": "src/process-registry.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "rg-navigateur-intention-conservee",
+   "file": "src/process-registry.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "en-distant-sans-observateur",
+   "file": "src/browser-engine.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "en-distant-sans-recu",
+   "file": "src/browser-engine.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "en-distant-mort-non-confirmee",
+   "file": "src/browser-engine.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "en-distant-lecture-locale",
+   "file": "src/browser-engine.js",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "en-distant-non-reconnu",
+   "file": "src/browser-engine.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ln-sans-bac-a-sable",
+   "file": "src/sandbox-chromium-launcher.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ln-proxy-par-defaut-ouvert",
+   "file": "src/sandbox-chromium-launcher.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ln-resolution-de-noms",
+   "file": "src/sandbox-chromium-launcher.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ln-pas-de-balise",
+   "file": "src/sandbox-chromium-launcher.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "sl-lancement-sans-intention",
+   "file": "src/supervised-launcher.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "rr-preuve-ouverte-a-tous",
+   "file": "deploy/egress/render-rules.mjs",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "rr-navigateur-ouvert-a-tous",
+   "file": "deploy/egress/render-rules.mjs",
+   "killed": true,
+   "fail": 1
+  }
+ ]
+}

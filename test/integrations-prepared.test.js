@@ -1,8 +1,8 @@
 import http from 'node:http';
 import { test } from 'node:test';
+import { testDirectories } from './helpers/test-directories.js';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStudio } from '../src/studio.js';
@@ -10,12 +10,14 @@ import { createApp } from '../src/app.js';
 import { loadAgentFiles } from '../src/agent-files.js';
 import { createOrchestrator } from '../src/comm-run.js';
 
+const createTestDirectory = testDirectories(test, 'archipel-import-journal-');
+
 const { profiles } = loadAgentFiles(fileURLToPath(new URL('../.claude/agents', import.meta.url)));
 const marker = 'SKU-IMPORT-CONFIDENTIEL';
 const csv = `id;sku;purchase_cost;shipping_cost;currency;cost_kind;email\n1234567890123;${marker};12.50;2;EUR;purchase_unit;client@example.invalid`;
 function setup(t, extra = {}) {
   let at = Date.parse('2026-11-22T12:00:00Z');
-  const dir = mkdtempSync(join(tmpdir(), 'archipel-import-journal-'));
+  const dir = createTestDirectory();
   const s = createStudio(':memory:', { env: {}, shopConnector: null, commJournalDir: dir, clock: () => new Date(at).toISOString(), nowMs: () => at, ...extra });
   s.syncAgentFiles(profiles); t.after(() => s.close());
   const ids = Object.fromEntries(s.listAgentFiles().map(f => [f.slug, f.agentId]));

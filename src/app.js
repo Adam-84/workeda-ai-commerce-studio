@@ -62,7 +62,7 @@ function assertLocalRequest(req, { checkOrigin = true } = {}) {
   }
 }
 
-export function createApp({ studio, publicDir, skills, browserManager, browserAuth, browserBridge, accountManager, egressProxy = null, detect: rawDetect = cliPresent, runClaude = realClaude, agentFiles: { profiles = [], warnings = [] } = {}, pumpEveryMs = 0, authorizeRequest = assertLocalRequest, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', signalVisible = () => true, processRegistry = null }) {
+export function createApp({ studio, publicDir, skills, browserManager, browserAuth, browserBridge, accountManager, egressProxy = null, sandbox = null, detect: rawDetect = cliPresent, runClaude = realClaude, agentFiles: { profiles = [], warnings = [] } = {}, pumpEveryMs = 0, authorizeRequest = assertLocalRequest, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', signalVisible = () => true, processRegistry = null }) {
   const assertLocalWrite = authorizeRequest;
   let browserAccess;
   // La détection lance un processus synchrone : on garde le résultat quelques secondes.
@@ -396,7 +396,7 @@ export function createApp({ studio, publicDir, skills, browserManager, browserAu
       ['POST', /^\/api\/automations\/([a-zA-Z0-9-]+)\/run$/, (m,d) => a.manual(m[1],d)]
     );
   }
-  if (comm) orch = createOrchestrator({ studio, profiles: () => profiles, runner: runClaude, memoryFor, pumpEveryMs, canRun, engineReason, browserBridge, processRegistry, egressProxy, bridgeUrl: () => 'http://127.0.0.1:' + server.address().port });
+  if (comm) orch = createOrchestrator({ studio, profiles: () => profiles, runner: runClaude, memoryFor, pumpEveryMs, canRun, engineReason, browserBridge, processRegistry, egressProxy, sandbox, bridgeUrl: () => 'http://127.0.0.1:' + server.address().port });
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');

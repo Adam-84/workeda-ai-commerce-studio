@@ -1,8 +1,7 @@
 // Integration Center : connecteurs DSers / 17TRACK contre des serveurs SIMULÉS. Aucun réseau réel, aucun compte.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStudio } from '../src/studio.js';
@@ -16,7 +15,7 @@ const OPEN = { ARCHIPEL_ALLOW_REAL_NETWORK: '1' };
 function setup({ dsers = {}, track = {}, env = OPEN, clockMs, wrapFetch = (f) => f } = {}) {
   const clock = { t: clockMs ?? Date.parse('2026-11-21T10:00:00Z') };
   const sim = createSimDsers({ nowMs: () => clock.t, ...dsers }), t17 = createSimTrack17({ clock: () => clock.t, ...track });
-  const secretsDir = mkdtempSync(join(tmpdir(), 'archipel-int-'));
+  const secretsDir = createTestDirectory();
   const secrets = createSecretStore({ dir: secretsDir, protector: testProtector() });
   const fetchImpl = (url, init) => (String(url).includes('17track') ? t17.fetch(url, init) : sim.fetch(url, init));
   const studio = createStudio(':memory:', { secrets, env, integrationsFetch: wrapFetch(fetchImpl), nowMs: () => clock.t, integrationsSleep: async () => { clock.t += 400; }, redirectUri: 'http://127.0.0.1:4318/api/integrations/dsers/callback' });
@@ -286,6 +285,10 @@ test('carte : le nom du service n’est jamais écrasé par le libellé d’éta
 // --- correctifs issus de la revue Codex indépendante --------------------------------------------------------------------------------
 import { classifyRpcError } from '../src/mcp-client.js';
 
+import { testDirectories } from './helpers/test-directories.js';
+
+const createTestDirectory = testDirectories(test, 'archipel-int-');
+
 test('revue Codex #2 : un jeton opaque reflété par le serveur ne survit ni dans l’erreur ni dans les cartes', () => {
   const e = classifyRpcError({ message: 'Rejected credential OPAQUEVALUE0123456789abcdef', code: -32000 });
   assert.ok(!e.message.includes('OPAQUEVALUE'));
@@ -315,7 +318,7 @@ test('revue Codex #5 : relevés DSers simultanés mutualisés (un seul parcours,
 test('revue Codex #6 : après un 429 17TRACK (Retry-After), plus aucun appel pendant la pause', async () => {
   const calls = []; const res = (status, headers = {}) => ({ status, headers: { get: (k) => headers[k.toLowerCase()] ?? null }, text: async () => '{}' });
   const clock = { t: Date.parse('2026-11-21T10:00:00Z') };
-  const studio = createStudio(':memory:', { secrets: createSecretStore({ dir: mkdtempSync(join(tmpdir(), 'archipel-int-')), protector: testProtector() }), env: OPEN, nowMs: () => clock.t, integrationsSleep: async () => {}, integrationsFetch: async (u) => { calls.push(String(u)); return res(429, { 'retry-after': '120' }); } });
+  const studio = createStudio(':memory:', { secrets: createSecretStore({ dir: createTestDirectory(), protector: testProtector() }), env: OPEN, nowMs: () => clock.t, integrationsSleep: async () => {}, integrationsFetch: async (u) => { calls.push(String(u)); return res(429, { 'retry-after': '120' }); } });
   studio.integrations.setKey('track17', 'K'.repeat(32));
   await assert.rejects(() => studio.integrations.test('track17'), (e) => e.kind === 'rate_limited');
   await assert.rejects(() => studio.integrations.test('track17'), (e) => e.kind === 'rate_limited');
@@ -332,7 +335,7 @@ test('revue Codex #6 : DSers test() respecte la pause demandée par le service',
 test('revue Codex (2e passe) : un renouvellement de jeton en cours ne ressuscite pas une connexion révoquée', async () => {
   const sim = createSimDsers({ ttlSec: 120 }); let hold = null, release = null;
   const clock = { t: Date.parse('2026-11-21T10:00:00Z') };
-  const secrets = createSecretStore({ dir: mkdtempSync(join(tmpdir(), 'archipel-int-')), protector: testProtector() });
+  const secrets = createSecretStore({ dir: createTestDirectory(), protector: testProtector() });
   const slowFetch = async (u, i) => { if (String(u).endsWith('/oauth/token') && hold && /refresh_token/.test(String(i.body))) { await hold; } return sim.fetch(u, i); };
   const studio = createStudio(':memory:', { secrets, env: OPEN, integrationsFetch: slowFetch, nowMs: () => clock.t, redirectUri: 'http://127.0.0.1:4318/api/integrations/dsers/callback' });
   const svc = studio.integrations;

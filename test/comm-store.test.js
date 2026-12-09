@@ -1,8 +1,7 @@
 // Communication entre agents : fils, messages, statuts, délégations bornées, invariants, permissions, synchronisation.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStudio } from '../src/studio.js';
@@ -10,8 +9,12 @@ import { loadAgentFiles } from '../src/agent-files.js';
 import { COMM_SCHEMA_VERSION } from '../src/studio-comm.js';
 import { LIMITS, normalizeRefs, parseAgentOutput, untrusted, observeTools, evaluateResult, fingerprint } from '../src/comm-core.js';
 
+import { testDirectories } from './helpers/test-directories.js';
+
+const createTestDirectory = testDirectories(test, 'archipel-comm-');
+
 const { profiles } = loadAgentFiles(fileURLToPath(new URL('../.claude/agents', import.meta.url)));
-const tmp = () => mkdtempSync(join(tmpdir(), 'archipel-comm-'));
+const tmp = () => createTestDirectory();
 function setup(options = {}, file = ':memory:') {
   const studio = createStudio(file, options);
   studio.syncAgentFiles(profiles);

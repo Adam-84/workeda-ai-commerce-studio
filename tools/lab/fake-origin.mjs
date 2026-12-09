@@ -12,7 +12,9 @@ for (const port of ports.split(',').map(Number)) {
     accepted += 1; log({ evt: 'accepted', port, from: socket.remoteAddress, accepted });
     socket.on('error', () => {});
     socket.on('close', () => log({ evt: 'closed', port, from: socket.remoteAddress }));
+    let first = true;
     socket.on('data', (chunk) => {
+      if (first) { first = false; log({ evt: 'first', port, from: socket.remoteAddress, byte: chunk[0], bytes: chunk.length }); }
       const text = chunk.toString('latin1');
       if (text.startsWith('PING')) return socket.write(`PONG ${name}:${port}\n`);
       if (text.startsWith('STREAM')) {

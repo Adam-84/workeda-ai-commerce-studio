@@ -244,9 +244,30 @@ test('I-6b — C1 : l’intention de lancement est écrite AVANT Chromium, la ba
   void failing;
 });
 
+test('la vérification des comptes fictifs refuse Chromium si le registre refuse son identité', async (t) => {
+  let closed = false;
+  const engine = createBrowserManager({
+    profiles: ['noah'],
+    launcher: async () => {
+      const fixture = fakeChromium({ processInfo: [{ type: 'browser', id: 4321 }] });
+      return { ...fixture, kill: async () => { closed = true; await fixture.kill(); } };
+    },
+    processObserver: {
+      intend: () => ({ ok: true, launchId: 'a'.repeat(24) }),
+      opened: async () => ({ ok: false })
+    }
+  });
+  t.after(() => engine.close());
+  await assert.rejects(engine.verifyPrivate({
+    origin: 'https://accounts.archipel.test', cookies: [], signal: new AbortController().signal
+  }), { status: 503 });
+  assert.equal(closed, true);
+});
+
 test('I-7 — porte de sécurité : registre sans le champ « unregistered » (ancien format) reste lisible, un compteur invalide ne rouvre rien', () => {
   const healthy = { halted: false, recovering: false, recovery: { interrupted: [], terminated: 0, residual: [], unidentified: [], corrupt: [], errors: [], tableOk: true, complete: true }, tracking: { writeErrors: 0 } };
   assert.equal(egressGate(healthy).open, true);
+  assert.deepEqual(egressGate({ ...healthy, tracking: { writeErrors: 0, browserIntents: 1 } }).reasons, ['browser_registration_pending']);
   assert.deepEqual(egressGate({ ...healthy, tracking: { writeErrors: 0, unregistered: 2 } }).reasons, ['unregistered_processes']);
   assert.deepEqual(egressGate({ ...healthy, tracking: { writeErrors: 1, unregistered: 1 } }).reasons.sort(), ['registry_write_errors', 'unregistered_processes']);
 });

@@ -1,5 +1,6 @@
 // Phase 6 — tests de sécurité : lecture seule par construction, aucun secret ni donnée client qui sorte, réseau réel verrouillé.
 import { test } from 'node:test';
+import { testDirectories } from './helpers/test-directories.js';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -87,9 +88,11 @@ test('stockage des secrets : jamais en clair, pas de repli, noms contrôlés (tr
   const none = createSecretStore({ dir, protector: { id: 'aucun', available: false } }); assert.throws(() => none.set('a', 'b'), (e) => e.status === 503); assert.equal(none.info().plaintextFallback, false);
 });
 
+const createTestDirectory = testDirectories(test, 'archipel-dpapi-');
+
 test('DPAPI réel (Windows) : le secret ne passe jamais par les arguments de la ligne de commande', { skip: process.platform !== 'win32' }, () => {
   const seen = []; const spy = (cmd, args, opts) => { seen.push(JSON.stringify([cmd, args])); return execFileSync(cmd, args, opts); };
-  const dir = mkdtempSync(join(tmpdir(), 'archipel-dpapi-')); const { dpapiProtector } = awaitImport();
+  const dir = createTestDirectory(); const { dpapiProtector } = awaitImport();
   const s = createSecretStore({ dir, protector: dpapiProtector({ run: spy }) }); s.set('t', 'FAUX-SECRET-DPAPI-0123456789'); assert.equal(s.get('t'), 'FAUX-SECRET-DPAPI-0123456789');
   assert.ok(seen.every((x) => !x.includes('FAUX-SECRET')), 'secret dans les arguments');
 });

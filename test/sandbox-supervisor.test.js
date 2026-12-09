@@ -22,12 +22,12 @@ function fakeOs() {
     alive: (pid) => procs.has(pid), pids: () => [...procs.keys()]
   };
 }
-async function setup({ os = fakeOs(), proof = { init: true, scope: 'pid_1', reason: null }, listAll = null } = {}) {
+async function setup({ os = fakeOs(), proof = { init: true, scope: 'pid_1', reason: null }, listAll = null, beforeLaunch = async () => {} } = {}) {
   const launched = [];
   const sup = createSandboxSupervisor({
     secret: SECRET, controlBind: { host: '127.0.0.1', port: 0 }, leaseMaxMs: 15_000, graceMs: 80, forceMs: 80,
     prove: () => proof, table: os.table, signal: os.signal, alive: os.alive, listPids: () => (listAll ? listAll() : os.pids()),
-    launchers: { probe: async ({ launchId }) => { const pid = os.add(8000 + launched.length); launched.push({ pid, launchId }); return { pid, once() {} }; } }
+    launchers: { probe: async ({ launchId }) => { await beforeLaunch(); const pid = os.add(8000 + launched.length); launched.push({ pid, launchId }); return { pid, once() {} }; } }
   });
   const address = await sup.start(); cleanup.push(() => sup.stop());
   const call = (path, body = {}) => controlRequest({ host: '127.0.0.1', port: address.port, secret: SECRET, path, body });
@@ -57,6 +57,34 @@ test('B-1 — aucun lancement sans inscription vérifiée, sans bail ou avec la 
   await assert.rejects(launch(t, 'c'.repeat(24)), (e) => e.code === 'too_many_browsers');
   assert.equal(t.sup.children().length, 2);
 });
+test('le plafond compte les lancements en attente et l’arrêt attend leur terminaison', async (t) => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let launching = 0;
+  const fixture = await setup({ beforeLaunch: async () => {
+    if (++launching === 2) started.resolve();
+    await release.promise;
+  } });
+  t.after(() => release.resolve());
+  await fixture.register();
+  await fixture.lease({ open: true }, 15000);
+  const a = assert.rejects(launch(fixture, 'a'.repeat(24)), { code: 'gate_closed' });
+  const b = assert.rejects(launch(fixture, 'b'.repeat(24)), { code: 'gate_closed' });
+  try {
+    await started.promise;
+    await assert.rejects(launch(fixture, 'c'.repeat(24)), { code: 'too_many_browsers' });
+    const stopping = fixture.call('/v1/kill');
+    await until(() => fixture.sup.view().halted, 'arrêt en cours');
+    release.resolve();
+    const { report } = await stopping;
+    assert.equal(report.terminated.length, 2);
+    assert.deepEqual(report.residual, []);
+  } finally {
+    release.resolve();
+    await Promise.all([a, b]);
+  }
+});
+
 test('B-2 — perte du bail : TOUT le périmètre est terminé (espace de noms PID prouvé), y compris un processus inconnu du superviseur, sauf le superviseur lui-même ; arrêt persistant tant que la reprise n\'est pas confirmée', async () => {
   const os = fakeOs(); os.add(1, { name: 'init' }); os.add(50, { name: 'supervisor' });
   const t = await setup({ os, listAll: () => os.pids().filter((p) => p !== 50) });

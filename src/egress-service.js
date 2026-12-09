@@ -39,7 +39,7 @@ function writeState(file, state) {
 
 export function createEgressService({
   allowlist, dnsServers, profile = 'vps-4g-2cpu', secret, stateFile, proxyBind, controlBind, leaseMaxMs = 15_000,
-  now = Date.now, dial, resolver: injectedResolver = null, log = () => {}, readFile, write = writeState
+  now = Date.now, supervisor = null, dial, resolver: injectedResolver = null, log = () => {}, readFile, write = writeState
 } = {}) {
   if (!proxyBind?.host || !controlBind?.host) throw new TypeError('Adresses d’écoute du proxy et du contrôle requises (réseaux distincts).');
   if (proxyBind.port !== 0 && proxyBind.host === controlBind.host && proxyBind.port === controlBind.port) throw new TypeError('Le port de contrôle ne peut pas être celui du proxy.');
@@ -49,6 +49,7 @@ export function createEgressService({
   const policy = createEgressPolicy({ allowlist, lookup: (name) => resolver.lookup(name), ipv6: false, now });
   const lease = createLease({ maxTtlMs: leaseMaxMs, now });
   const instance = { id: randomBytes(12).toString('hex'), pid: process.pid, startedAt: new Date(now()).toISOString(), perimeter: ownPerimeter() };
+  let proof = null, lastSupervisor = null, checking = false;
   let registeredBy = null;                 // session du Studio qui a inscrit ce service
   let persisted = readState(stateFile, readFile);
   let persistError = null, closing = false, watchdog = null, controlAddress = null;
@@ -59,6 +60,7 @@ export function createEgressService({
     const reasons = [];
     if (persisted.halted) reasons.push('proxy_halted');
     if (!verified) reasons.push('proxy_unverified');
+    if (supervisor && (!proof || proof.until <= performance.now() || proof.session !== lease.session())) reasons.push('supervisor_unverified');
     const g = lease.gate();
     if (!g.open) reasons.push(...g.reasons.map((r) => `studio:${r}`));
     return reasons.length ? { open: false, reasons: reasons.slice(0, 12) } : { open: true, reasons: [] };
@@ -73,6 +75,7 @@ export function createEgressService({
   function haltPersistent(reason) {
     const report = proxy.halt(reason);
     lease.clear();
+    proof = null;
     const haltId = randomBytes(8).toString('hex');
     persisted = { halted: true, haltId, reason: TEXT(reason), at: new Date(now()).toISOString(), unreadable: false };
     try { write(stateFile, { halted: true, haltId, reason: persisted.reason, at: persisted.at }); persistError = null; } catch (error) { persistError = TEXT(error?.message, 160); }
@@ -81,11 +84,41 @@ export function createEgressService({
   }
 
   // Si le bail expire, le service se ferme tout seul : c'est la garantie « perte du Studio = sortie fermée ». Surveillé toutes les 250 ms.
+  async function checkSupervisor() {
+    if (!supervisor || checking || closing || persisted.halted || !lease.gate().open) return;
+    checking = true;
+    const session = lease.session(), started = performance.now(), challenge = randomBytes(24).toString('hex');
+    // Deux cas distincts : (1) le superviseur ne répond pas (réseau, redémarrage) : on NE renouvelle PAS la preuve, elle expire seule en 1,5 s au plus et le chien de garde ferme alors la sortie ;
+    // (2) il répond mais la preuve est fausse, périmée, d'une autre instance ou d'une autre session du Studio : fermeture IMMÉDIATE.
+    let reply;
+    try { reply = await supervisor(challenge); } catch { checking = false; return; }
+    try {
+      if (closing || persisted.halted || lease.session() !== session || !lease.valid()) return;
+      // Une preuve FAUSSE ferme tout de suite ; la raison dit laquelle (diagnostic).
+      const bad = reply?.challenge !== challenge ? 'défi non repris' : reply.valid !== true ? `valid:false (${Array.isArray(reply.why) ? reply.why.slice(0, 6).map((w) => TEXT(w, 20)).join(',') : '?'})` : reply.session !== session ? 'autre session du Studio'
+        : !/^[0-9a-f]{24}$/.test(reply.instanceId ?? '') ? 'identité mal formée' : !Number.isInteger(reply.ttlMs) ? 'durée absente' : !Array.isArray(reply.sessions) || reply.sessions.length > 2 || reply.sessions.some((id) => !/^[0-9a-f]{24}$/.test(id)) ? 'liste de navigateurs invalide' : null;
+      if (bad) throw new Error(bad);
+      // Une preuve arrivée déjà périmée (réponse très lente) n'est PAS renouvelée : elle expire seule, comme un superviseur injoignable.
+      const until = started + Math.min(reply.ttlMs, 1500);
+      if (until <= performance.now()) return;
+      if (lastSupervisor && lastSupervisor !== reply.instanceId) throw new Error('autre instance du superviseur');
+      const sessions = new Set(reply.sessions);
+      for (const id of proof?.sessions ?? []) if (!sessions.has(id)) proxy.revokeSession(id);
+      lastSupervisor = reply.instanceId;
+      proof = { session, sessions, until };
+      proxy.open();
+    } catch (error) {
+      if (!closing && !persisted.halted && lastSupervisor) haltPersistent(`preuve du superviseur perdue : ${TEXT(error?.message, 80)}`);
+    } finally { checking = false; }
+  }
+
   function watch() {
     if (watchdog) return;
     watchdog = setInterval(() => {
       if (persisted.halted || !verified) return;
       if (!lease.valid() && lease.session() !== null) haltPersistent('bail du Studio expiré');
+      if (supervisor && proof && proof.until <= performance.now()) haltPersistent('preuve du superviseur expirée');
+      void checkSupervisor();
     }, 250); watchdog.unref?.();
   }
 
@@ -127,12 +160,14 @@ export function createEgressService({
       try { write(stateFile, { halted: false }); persistError = null; } catch (error) { persistError = TEXT(error?.message, 160); throw refuse(500, 'state_not_written'); }
       persisted = { halted: false, haltId: null, reason: null, at: null, unreadable: false };
       registeredBy = typeof session === 'string' && SAFE.test(session) ? session : registeredBy;
+      lastSupervisor = null;
+      proof = null;
       lease.reset(); // un bail neuf du Studio est exigé : la reprise elle-même n'ouvre rien
       proxy.open();
       emit('resume');
       return { ok: true, resumed: true, ...snapshot() };
     },
-    '/v1/grant': async (body) => { requireVerified(); try { return { ok: true, grant: proxy.grant(body) }; } catch (error) { throw refuse(409, 'grant_refused', TEXT(error?.message, 160)); } },
+    '/v1/grant': async (body) => { requireVerified(); if (supervisor && (!gate().open || !proof?.sessions.has(body.sessionId))) throw refuse(409, 'browser_unverified'); try { return { ok: true, grant: proxy.grant(body) }; } catch (error) { throw refuse(409, 'grant_refused', TEXT(error?.message, 160)); } },
     '/v1/revoke': async ({ id, runId, sessionId }) => { requireVerified(); return { ok: true, revoked: id ? proxy.revoke(id) : runId ? proxy.revokeRun(runId) : sessionId ? proxy.revokeSession(sessionId) : 0 }; },
     '/v1/status': async () => snapshot()
   };

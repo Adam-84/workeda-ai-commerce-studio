@@ -3,5 +3,7 @@
   "proxyIp": "172.29.3.2",
   "studioIp": "172.29.2.10",
   "proxyPort": 3128,
-  "supervisorPort": 9443
+  "supervisorPort": 9443,
+  "attestPort": 9444,
+  "wsPorts": [9450, 9451]
 }

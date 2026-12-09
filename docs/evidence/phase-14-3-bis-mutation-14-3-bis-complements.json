@@ -1,0 +1,79 @@
+{
+ "total": 12,
+ "invalid": [],
+ "survivors": [],
+ "results": [
+  {
+   "id": "es-preuve-defi-non-repris",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-preuve-autre-session-du-studio",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "es-preuve-invalide",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-preuve-perimee-acceptee",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-liste-navigateurs-mal-formee",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-preuve-autre-instance-du-superviseur",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "ss-ready-sans-porte",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-attest-nom-du-processus",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-reprise-sans-arret-remet-le-bail-a-zero",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "rg-navigateur-sans-relecture",
+   "file": "src/process-registry.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "en-distant-sans-observateur",
+   "file": "src/browser-engine.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "DOUBLE-es-preuve-session-et-effacement",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  }
+ ]
+}

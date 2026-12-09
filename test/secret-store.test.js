@@ -1,12 +1,15 @@
 // Stockage des secrets : jamais en clair, DPAPI réel sous Windows (valeur factice), abstraction Linux/cloud, masquage.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createSecretStore, dpapiProtector, aesProtector, testProtector, defaultProtector, scrubSecrets, hasSecretShape } from '../src/secret-store.js';
 
-const tmp = () => mkdtempSync(join(tmpdir(), 'archipel-secrets-'));
+import { testDirectories } from './helpers/test-directories.js';
+
+const createTestDirectory = testDirectories(test, 'archipel-secrets-');
+
+const tmp = () => createTestDirectory();
 const FAKE = 'faux-jeton-de-test-0123456789-ABCDEF';
 
 test('aller-retour avec le protecteur de test : jamais de texte lisible sur le disque', () => {

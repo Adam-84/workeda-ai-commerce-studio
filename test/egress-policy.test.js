@@ -348,3 +348,23 @@ test('Catalogue — au moins 60 cas adverses au total et les minimums de chaque 
   const total = Object.values(COUNTS).reduce((a, b) => a + b, 0);
   assert.ok(total >= 121, `catalogue : ${total} cas exécutés, 121 requis par le protocole (plancher du propriétaire : 60)`);
 });
+
+test('une résolution simultanée partage son épingle et une session close reste sans épingle', async () => {
+  const answer = Promise.withResolvers();
+  let calls = 0;
+  const policy = createEgressPolicy({
+    allowlist: ['example.com'],
+    lookup: () => { calls++; return answer.promise; }
+  });
+  const a = policy.decideAuthority('example.com:443', { session: 'retired' });
+  const b = policy.decideAuthority('example.com:443', { session: 'retired' });
+  const c = policy.decideAuthority('example.com:443', { session: 'current' });
+  await Promise.resolve();
+  policy.endSession('retired');
+  answer.resolve([rec(PUB)]);
+  const results = await Promise.all([a, b, c]);
+  assert.equal(calls, 2);
+  assert.deepEqual(results.map(result => result.allow), [false, false, true]);
+  assert.equal(policy.pinned('retired', 'example.com'), null);
+  assert.equal(policy.pinned('current', 'example.com').address, PUB);
+});

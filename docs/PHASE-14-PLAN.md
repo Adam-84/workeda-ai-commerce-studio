@@ -265,3 +265,19 @@ Règle permanente : **ne jamais arrêter un processus dont la propriété ne peu
 | L4 | **NON validé** (qualification de production et banc 4 Go / 2 vCPU requis) |
 
 Prochaine étape : contre-audit indépendant par Codex, puis validation du propriétaire. **Phase 14.4 non commencée.**
+
+### 12 quater. État du jalon 14.3 bis (chaîne réelle navigateur ⇄ superviseur ⇄ proxy) — 9 décembre 2026
+
+Après le contre-audit indépendant (`docs/AUDIT-INDEPENDANT-PHASE-14-0-A-14-3.md`, trois NO GO), la 14.3 bis ferme les deux blocages principaux : **le vrai lanceur Chromium du superviseur** (`src/sandbox-chromium-launcher.js`, client et lanceur supervisé réutilisant le moteur du Browser Center) et **l'attestation de sécurité** lue par le proxy (preuve de vie du superviseur par défi, autorisation liée à l'identité du navigateur, inscription durable avant le point d'accès). Preuves : 29/29 cas du laboratoire L3 en conteneurs Linux (E1–E24), vrai `server.js` (W-1, W-2), vrai Chromium (CE-1 à CE-4), suite complète 1002/1002 avec Chromium et 968 + 34 ignorés sans, mutation rejouée (survivants redondants couverts par des composites tués). Rapport : `docs/RAPPORT-PHASE-14-3-BIS.md`.
+
+| Condition | État après 14.3 bis |
+| --- | --- |
+| P1 | prouvée (périmètre navigateur et plantage du Studio) ; signaux atomiques à qualifier |
+| P2 | L1–L3 avec la chaîne réelle ; non actif en production |
+| P3 | prouvé avec un vrai Chromium (perte du superviseur, arrêt d'urgence, plantage du Studio) |
+| P4 / C4 | **non validés** (seccomp de production, utilisateurs distincts, interverrouillage du pare-feu) |
+| C1, C2, C3 | prouvées sur le chemin de production ; liaison de génération des opérations (C3) ouverte |
+| L1–L3 | prouvés ; **L4 non validé** |
+
+**Verdicts** : Phase 14.4 **GO conditionnel** (validation du propriétaire + recette de Codex) ; qualification VPS 14.5 **NO GO en l'état** ; navigation réelle **NO GO**.
+

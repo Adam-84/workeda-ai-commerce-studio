@@ -231,6 +231,7 @@ export function egressGate(status) {
     if (Number(status.tracking.writeErrors) > 0) reasons.push('registry_write_errors');
     // Un processus lancé sans inscription au registre (Chromium dont le numéro n'a pas pu être relevé) : impossible de le retrouver après un plantage (condition C2).
     if (Number(status.tracking.unregistered) > 0) reasons.push('unregistered_processes');
+    if (Number(status.tracking.browserIntents) > 0) reasons.push('browser_registration_pending');
   }
   const r = status.recovery;
   if (!r || typeof r !== 'object') { if (!status.recovering) reasons.push('recovery_pending'); }
@@ -251,6 +252,7 @@ export function createEgressPolicy({
 } = {}) {
   const list = normalizeAllowlist(allowlist);
   const pins = new Map(); // `${session}\0${nom}` → { address, family, until } : propre à chaque session
+  const resolutions = new Map();
   const log = [];
   const MAX_PINS = 1000;
 
@@ -268,11 +270,24 @@ export function createEgressPolicy({
     if (pin && pin.until > t) return { ok: true, address: pin.address, family: pin.family };
     pins.delete(key); // une épingle expirée, ou à remplacer, ne survit jamais à la revalidation
     if (typeof lookup !== 'function') return { ok: false, reason: REASONS.resolution_failed };
+    const current = resolutions.get(key);
+    if (current) return current.result;
+    const resolution = { result: null };
+    resolution.result = resolveAndPin(host, key, resolution).finally(() => {
+      if (resolutions.get(key) === resolution) resolutions.delete(key);
+    });
+    resolutions.set(key, resolution);
+    return resolution.result;
+  }
+
+  async function resolveAndPin(host, key, resolution) {
     let records;
     try { records = await withTimeout(Promise.resolve().then(() => lookup(host)), timeoutMs); } catch { return { ok: false, reason: REASONS.resolution_failed }; }
     if (records === TIMEOUT) return { ok: false, reason: REASONS.resolution_timeout };
     const verdict = evaluateAnswers(records, { ipv6, maxAnswers });
     if (!verdict.ok) return verdict;
+    if (resolutions.get(key) !== resolution || !gateOpen()) return { ok: false, reason: REASONS.egress_closed };
+    const t = now();
     if (pins.size >= MAX_PINS) for (const [k, p] of pins) if (p.until <= t) pins.delete(k);
     if (pins.size >= MAX_PINS) pins.delete(pins.keys().next().value);
     pins.set(key, { ...verdict.chosen, until: t + ttlMs });
@@ -315,9 +330,12 @@ export function createEgressPolicy({
       const p = pins.get(`${session}\u0000${host}`);
       return p && p.until > now() ? { address: p.address, family: p.family } : null;
     },
-    endSession(session) { for (const k of [...pins.keys()]) if (k.startsWith(`${session}\u0000`)) pins.delete(k); },
+    endSession(session) {
+      const prefix = `${session}\u0000`;
+      for (const state of [pins, resolutions]) for (const key of state.keys()) if (key.startsWith(prefix)) state.delete(key);
+    },
     // Arrêt d'urgence : toutes les épingles sont oubliées (aucune adresse validée avant l'arrêt ne survit à la reprise).
-    reset() { pins.clear(); },
+    reset() { pins.clear(); resolutions.clear(); },
     journal: () => log.map((e) => ({ ...e })),
     allowlist: () => [...list]
   };

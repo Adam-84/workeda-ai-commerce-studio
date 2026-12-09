@@ -1,6 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
 import { createStudio } from './studio.js';
 import { createApp } from './app.js';
 import { loadAgentFiles } from './agent-files.js';
@@ -57,13 +58,26 @@ if (scenario === 'fictive' && process.env.ARCHIPEL_BROWSER_ENGINE === '1') {
 }
 // Registre durable des processus lancés par Archipel (Phase 14.0, P1) : le Studio suivant arrête ceux qu'un plantage aurait laissés derrière lui.
 const processRegistry = (await import('./process-registry.js')).createProcessRegistry({ dir: join(dirname(dbFile), 'process-registry') });
+// Phase 14.3 bis : si ARCHIPEL_SANDBOX_CONTROL (« ip:port ») et ARCHIPEL_SANDBOX_SECRET_FILE sont fournis, TOUT navigateur du Browser Center est lancé par le superviseur du conteneur « Browser Sandbox »
+// (identité vérifiée, inscrite durablement, bail borné) : aucun repli sur un lancement local. Sinon (développement local) : lancement direct, comme avant.
+const studioSession = randomBytes(12).toString('hex'); // UNE session par démarrage du Studio, partagée par le client du proxy de sortie et celui du superviseur du navigateur
+let sandboxClient = null;
+if (process.env.ARCHIPEL_SANDBOX_CONTROL) {
+  const m = /^([0-9.]+|\[[0-9a-fA-F:]+\]):(\d{1,5})$/.exec(process.env.ARCHIPEL_SANDBOX_CONTROL);
+  if (!m || !process.env.ARCHIPEL_SANDBOX_SECRET_FILE) { console.error('Browser Sandbox : ARCHIPEL_SANDBOX_CONTROL (ip:port) et ARCHIPEL_SANDBOX_SECRET_FILE sont requis ; démarrage refusé.'); process.exit(1); }
+  const { readFileSync } = await import('node:fs');
+  sandboxClient = (await import('./sandbox-client.js')).createSandboxClient({ host: m[1].replace(/^\[|\]$/g, ''), port: Number(m[2]), secret: readFileSync(process.env.ARCHIPEL_SANDBOX_SECRET_FILE, 'utf8').trim(), registry: processRegistry, session: studioSession });
+}
+const supervisedLauncher = sandboxClient ? (await import('./supervised-launcher.js')).createSupervisedLauncher({ sandbox: sandboxClient }) : undefined;
 const browserManager = browserAuth
   ? (await import('./browser-engine.js')).createBrowserManager({
+    launcher: supervisedLauncher,
     profiles: loaded.profiles.map(profile => profile.slug),
     processObserver: {
-      intend: ({ mode }) => { const r = processRegistry.intend({ kind: 'chromium', mode }); return r.ok ? { ok: true, arg: r.arg, env: r.env, launchId: r.launchId, abandon: () => processRegistry.abandonIntent(r.launchId) } : { ok: false, reason: r.reason }; },
-      opened: ({ pid, mode, launchId }) => processRegistry.attach({ id: 'chromium-' + pid, pid, mode, launchId }), closed: (pid) => processRegistry.finish('chromium-' + pid),
+      intend: ({ mode }) => { const r = processRegistry.intend({ kind: 'chromium', mode, supervised: Boolean(sandboxClient) }); return r.ok ? { ok: true, arg: r.arg, env: r.env, launchId: r.launchId, abandon: () => processRegistry.abandonIntent(r.launchId) } : { ok: false, reason: r.reason }; },
+      opened: ({ pid, mode, launchId }) => processRegistry.enroll({ id: 'chromium-' + pid, kind: 'chromium', pid, mode, launchId }), closed: (pid) => processRegistry.finish('chromium-' + pid),
       // Condition C2 : un Chromium dont l'inscription échoue ferme la porte de sortie réseau tant qu'il vit (plus d'échec silencieux).
+      openedRemote: ({ launchId, instanceId, pid, start, mode }) => processRegistry.enrollBrowser({ launchId, instanceId, pid, start, mode }), closedRemote: (launchId) => processRegistry.forgetRemote('browser-' + launchId),
       failed: ({ id, reason }) => { processRegistry.noteFailure(id, reason); console.warn('Chromium non inscrit au registre durable : ' + reason); }, recovered: (id) => processRegistry.clearFailure(id)
     },
     browserChannel: process.env.ARCHIPEL_BROWSER_CHANNEL || undefined,
@@ -86,13 +100,13 @@ if (remoteEgress) {
   const m = /^([0-9.]+|\[[0-9a-fA-F:]+\]):(\d{1,5})$/.exec(remoteEgress);
   if (!m || !process.env.ARCHIPEL_EGRESS_SECRET_FILE) { console.error('Proxy de sortie indépendant : ARCHIPEL_EGRESS_CONTROL (ip:port) et ARCHIPEL_EGRESS_SECRET_FILE sont requis ; démarrage refusé.'); process.exit(1); }
   const { readFileSync } = await import('node:fs');
-  egressProxy = (await import('./egress-client.js')).createEgressClient({ host: m[1].replace(/^\[|\]$/g, ''), port: Number(m[2]), secret: readFileSync(process.env.ARCHIPEL_EGRESS_SECRET_FILE, 'utf8').trim(), registry: processRegistry });
+  egressProxy = (await import('./egress-client.js')).createEgressClient({ host: m[1].replace(/^\[|\]$/g, ''), port: Number(m[2]), secret: readFileSync(process.env.ARCHIPEL_EGRESS_SECRET_FILE, 'utf8').trim(), registry: processRegistry, session: studioSession });
 } else {
   egressProxy = (await import('./egress-proxy.js')).createEgressProxy({
     policy: createEgressPolicy({ allowlist: [], lookup: async () => { throw new Error('Aucun résolveur configuré.'); } })
   });
 }
-const server = createApp({ studio, skills, browserManager, browserAuth, browserBridge, accountManager, processRegistry, egressProxy, publicDir: fileURLToPath(new URL('../public', import.meta.url)), agentFiles: { profiles: loaded.profiles, warnings }, pumpEveryMs: 5000 });
+const server = createApp({ studio, skills, browserManager, browserAuth, browserBridge, accountManager, processRegistry, egressProxy, sandbox: sandboxClient, publicDir: fileURLToPath(new URL('../public', import.meta.url)), agentFiles: { profiles: loaded.profiles, warnings }, pumpEveryMs: 5000 });
 server.on('error', (e) => {
   if (e.code !== 'EADDRINUSE') throw e;
   console.error(`Le port ${port} est déjà utilisé : le studio tourne peut-être déjà. Fermez l'autre fenêtre ou choisissez un autre port avec PORT.`);

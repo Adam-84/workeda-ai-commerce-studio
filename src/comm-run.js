@@ -41,7 +41,7 @@ export const markFictive = (drafts) => drafts.map((d) => ({
   tags: [...new Set([...(Array.isArray(d.tags) ? d.tags.filter((t) => typeof t === 'string') : []), 'simulation', 'fictif'])].slice(0, 10)
 }));
 
-export function createOrchestrator({ studio, profiles = () => [], runner = realClaude, memoryFor = () => '', maxActive = LIMITS.maxActive, pumpEveryMs = 0, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', browserBridge = null, bridgeUrl = () => '', stop: stopOptions = {}, stopBoundMs = null, processRegistry = null, egressProxy = null } = {}) {
+export function createOrchestrator({ studio, profiles = () => [], runner = realClaude, memoryFor = () => '', maxActive = LIMITS.maxActive, pumpEveryMs = 0, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', browserBridge = null, bridgeUrl = () => '', stop: stopOptions = {}, stopBoundMs = null, processRegistry = null, egressProxy = null, sandbox = null } = {}) {
   const comm = studio.comm;
   const fictive = comm.scenario === 'fictive'; // essai fictif : aucun web, catalogue ni intégration, même si une tâche en base les réclamait
   // Navigateur Archipel : uniquement en simulation, pour une tâche dont le propriétaire a autorisé la lecture web, chez un agent formé à la navigation.
@@ -65,7 +65,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
   let stopStateUnknown = false;
   try { const saved = comm.getMeta?.(STOP_FLAG); if (saved) { halted = true; controller.abort(); lastStop = { ...JSON.parse(saved), persisted: true }; } } catch { /* indicateur illisible : pas d'arrêt hérité pour les exécutions ; la SORTIE RÉSEAU, elle, reste fermée (état d'arrêt invérifiable) */ stopStateUnknown = true; }
   // Un arrêt d'urgence conservé après un redémarrage (ou un état d'arrêt invérifiable) maintient la sortie réseau fermée : seule la reprise confirmée par le propriétaire la rouvre.
-  if (halted || stopStateUnknown) egressProxy?.halt?.(halted ? 'arrêt d’urgence conservé après le redémarrage' : 'état d’arrêt invérifiable');
+  if (halted || stopStateUnknown) { const why = halted ? 'arrêt d’urgence conservé après le redémarrage' : 'état d’arrêt invérifiable'; egressProxy?.halt?.(why); sandbox?.halt?.(why); }
   const newGate = () => { const gate = { epoch, signal: controller.signal }; gate.dead = () => halted || gate.epoch !== epoch; return gate; };
   // ctx : identité de l'exécution (tâche, agent, mission) ; extra : dossiers temporaires créés pour elle. Le registre durable ne reçoit que ces champs (aucun secret).
   // Intention de lancement durable (C1), écrite avant la création du processus de l'agent ; refus = pas de lancement.
@@ -106,9 +106,10 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
   // État de sécurité SANS le proxy (la porte de sortie lit cet état : l'inclure créerait une boucle). Le proxy reçoit sa porte ici, une seule fois.
   const baseStatus = () => ({ halted, stopping: Boolean(stopping), lateDiscarded, report: lastStop, recovering: Boolean(recovering), recovery: lastRecovery, tracking: processRegistry?.status?.() ?? null, resume: halted ? 'Reprise manuelle du propriétaire requise (confirmation explicite).' : null });
   // Un proxy de sortie INDÉPENDANT peut être en arrêt persistant (bail perdu, Studio relancé) sans que le Studio soit en arrêt d'urgence : la reprise du propriétaire reste exigée.
-  const egressHalted = () => egressProxy?.status?.()?.halted === true;
+  const egressHalted = () => egressProxy?.status?.()?.halted === true || sandbox?.status?.()?.halted === true;
   const stopStatus = () => ({ ...baseStatus(), egress: egressProxy?.status?.() ?? null, egressResumeRequired: !halted && egressHalted() });
   egressProxy?.bindGate?.(() => egressGate(baseStatus()));
+  sandbox?.bindGate?.(() => egressGate(baseStatus())); // Phase 14.3 bis : le superviseur du navigateur reçoit la MÊME porte de sécurité réelle ; porte fermée = périmètre navigateur terminé
 
   // --- récupération après un plantage du Studio (Phase 14.0, P1) --------------------------------------------------------------------------------
   // Au démarrage : les processus orphelins enregistrés par le registre durable sont arrêtés SI leur identité est prouvée ; les exécutions interrompues sont closes ; aucune
@@ -136,6 +137,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     try { comm.setMeta?.(STOP_FLAG, JSON.stringify({ at: new Date().toISOString(), reason })); } catch (e) { errors.push(`indicateur durable d’arrêt non enregistré : ${short(e.message, 120)}`); }
     const egressHandle = egressProxy ? egressProxy.halt(reason) : null; // 0. la sortie réseau est coupée EN PREMIER : connexions fermées, autorisations révoquées, résolutions annulées (prérequis P3)
     const egress = egressHandle ? { ...egressHandle, confirmed: undefined } : null;
+    const sandboxHandle = sandbox ? sandbox.halt(reason) : null; // 0 bis. le périmètre navigateur du superviseur est terminé aussitôt (aucun lancement possible dès cet instant)
     controller.abort(); // 1. plus aucune nouvelle exécution ; les runners reçoivent l'ordre d'arrêt progressif puis forcé
     const mine = [...active.entries()].map(([key, entry]) => ({ key, ...entry }));
     // 2. missions en attente annulées (une tâche en cours est annulée par son exécution interrompue, ci-dessous)
@@ -154,6 +156,11 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
       const confirmation = await bounded(egressHandle.confirmed, stopBound).catch(() => null);
       if (egress) egress.confirmation = confirmation ?? { ok: false, reason: 'confirmation non reçue dans le délai' };
       if (!confirmation?.ok) errors.push(`Proxy de sortie indépendant : arrêt non confirmé (${short(confirmation?.reason ?? 'aucune réponse', 120)}) ; il se ferme de lui-même à l’expiration du bail.`);
+    }
+    if (sandboxHandle?.confirmed) {
+      const confirmation = await bounded(sandboxHandle.confirmed, stopBound).catch(() => null);
+      if (egress) egress.sandbox = confirmation ?? { ok: false, reason: 'confirmation non reçue dans le délai' };
+      if (!confirmation?.ok) errors.push(`Superviseur du navigateur : arrêt non confirmé (${short(confirmation?.reason ?? 'aucune réponse', 120)}) ; il termine son périmètre à l’expiration du bail.`);
     }
     if (browser.error) errors.push(browser.error);
     if (browser.remaining) errors.push(`${browser.remaining} session(s) navigateur encore ouverte(s) après l’arrêt.`);
@@ -191,12 +198,13 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     if (confirm !== true) throw bad('Reprise refusée : la confirmation explicite du propriétaire est requise.', 403);
     if (!halted && !egressHalted()) throw bad('Aucun arrêt d’urgence en cours.', 409);
     if (stopping) throw bad('Arrêt en cours : attendez sa fin avant de reprendre.', 409);
-    if (!halted) { egressProxy?.resume?.(); return stopStatus(); } // seul le proxy indépendant est en arrêt persistant : la confirmation du propriétaire le reprend, rien d'autre ne change
+    if (!halted) { egressProxy?.resume?.(); sandbox?.resume?.(); return stopStatus(); } // seul le proxy indépendant est en arrêt persistant : la confirmation du propriétaire le reprend, rien d'autre ne change
     const left = (lastStop?.persisted ? [] : lastStop?.residual ?? []).filter((r) => (r.pid === null ? true : alive(r.pid)));
     if (left.length && acknowledgeResidual !== true) throw bad(`Reprise refusée : ${left.length} processus de l’arrêt précédent ne sont pas confirmés arrêtés. Vérifiez-les, puis confirmez en le reconnaissant explicitement.`, 409, { residual: left });
     browserBridge?.resume?.();
     try { comm.setMeta?.(STOP_FLAG, ''); } catch { /* indicateur déjà absent */ }
     halted = false; epoch += 1; controller = new AbortController();
+    sandbox?.resume?.();
     egressProxy?.resume?.(); // rouvre la sortie SANS restaurer aucune ancienne autorisation (elles ont été révoquées par l'arrêt)
     lastStop = { ...(lastStop ?? {}), resumedAt: new Date().toISOString() };
     pumpSafely();
@@ -484,8 +492,9 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     recovery: () => recovering ?? Promise.resolve(lastRecovery),
     start() {
       if (egressProxy && !processRegistry && !halted && !stopStateUnknown) egressProxy.open?.();
+      if (sandbox && !processRegistry && !halted && !stopStateUnknown) sandbox.open?.();
       comm.recover(processRegistry ? { autoResume: false } : undefined); // avec un registre durable, aucune mission interrompue n'est remise en file d'elle-même
-      if (processRegistry && !recovering) recovering = recoverOrphans().then((r) => { if (!halted && !stopStateUnknown) egressProxy?.open?.(); return r; }).catch((e) => { lastRecovery = { at: new Date().toISOString(), error: short(String(e?.message ?? e), 200), interrupted: [], residual: [], unidentified: [], corrupt: [], terminated: 0, released: { dirs: 0, entries: 0 }, errors: [short(String(e?.message ?? e), 200)], complete: false }; return lastRecovery; }).finally(() => { recovering = null; pumpSafely(); });
+      if (processRegistry && !recovering) recovering = recoverOrphans().then((r) => { if (!halted && !stopStateUnknown) { egressProxy?.open?.(); sandbox?.open?.(); } return r; }).catch((e) => { lastRecovery = { at: new Date().toISOString(), error: short(String(e?.message ?? e), 200), interrupted: [], residual: [], unidentified: [], corrupt: [], terminated: 0, released: { dirs: 0, entries: 0 }, errors: [short(String(e?.message ?? e), 200)], complete: false }; return lastRecovery; }).finally(() => { recovering = null; pumpSafely(); });
       if (pumpEveryMs > 0 && !timer) { timer = setInterval(pumpSafely, pumpEveryMs); timer.unref?.(); } pump(); return this;
     },
     stop() { if (timer) clearInterval(timer); timer = null; }

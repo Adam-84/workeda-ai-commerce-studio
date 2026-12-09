@@ -117,11 +117,15 @@ services:
       ARCHIPEL_EGRESS_STATE_FILE: /var/lib/egress/halt.json
       ARCHIPEL_EGRESS_PROXY_BIND: 172.29.3.2:3128
       ARCHIPEL_EGRESS_CONTROL_BIND: 172.29.1.2:8443
+      # Phase 14.3 bis : le proxy interroge LUI-MÊME le superviseur du navigateur (défi/réponse, preuve de vie + liste des navigateurs inscrits) : sans preuve fraîche, la sortie se ferme.
+      ARCHIPEL_SUPERVISOR_ATTEST: 172.29.3.3:9444
+      ARCHIPEL_SUPERVISOR_ATTEST_SECRET_FILE: /run/secrets/supervisor_attest_secret
     configs:
       - source: egress_config
         target: /etc/archipel/egress.json
     secrets:
       - egress_control_secret
+      - supervisor_attest_secret
     volumes:
       - egress_state:/var/lib/egress
     tmpfs:
@@ -196,8 +200,14 @@ services:
     environment:
       ARCHIPEL_SANDBOX_SECRET_FILE: /run/secrets/sandbox_control_secret
       ARCHIPEL_SANDBOX_CONTROL_BIND: 172.29.2.3:9443
+      # Serveur du navigateur (Playwright) : joignable par le Studio SEUL (pare-feu), deux ports pour deux navigateurs au plus ; lecture de preuve : le proxy de sortie SEUL.
+      ARCHIPEL_SANDBOX_WS_BIND: 172.29.2.3:9450
+      ARCHIPEL_SANDBOX_PROXY: 172.29.3.2:3128
+      ARCHIPEL_SANDBOX_ATTEST_BIND: 172.29.3.3:9444
+      ARCHIPEL_SANDBOX_ATTEST_SECRET_FILE: /run/secrets/supervisor_attest_secret
     secrets:
       - sandbox_control_secret
+      - supervisor_attest_secret
     tmpfs:
       - /tmp:size=256m,mode=1777,noexec,nosuid,nodev
 networks:
@@ -233,6 +243,9 @@ secrets:
     file: ${ARCHIPEL_EGRESS_SECRET_HOST_FILE:?Set an absolute path to the protected egress control secret file}
   sandbox_control_secret:
     file: ${ARCHIPEL_SANDBOX_SECRET_HOST_FILE:?Set an absolute path to the protected sandbox control secret file}
+  # Phase 14.3 bis : secret de la LECTURE DE PREUVE, partagé par le superviseur et le proxy de sortie seulement (jamais le Studio) ; différent des deux secrets de contrôle.
+  supervisor_attest_secret:
+    file: ${ARCHIPEL_ATTEST_SECRET_HOST_FILE:?Set an absolute path to the protected supervisor attestation secret file}
 volumes:
   data:
   egress_state:

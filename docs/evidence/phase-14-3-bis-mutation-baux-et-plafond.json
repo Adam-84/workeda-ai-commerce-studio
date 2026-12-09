@@ -1,0 +1,37 @@
+{
+ "total": 5,
+ "invalid": [],
+ "survivors": [],
+ "results": [
+  {
+   "id": "cc-porte-apres-expiration",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "cc-expiration-restante",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "cc-bail-n-expire-pas",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 3
+  },
+  {
+   "id": "ss-plus-de-deux-navigateurs",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "ss-lancements-en-attente-non-comptes",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  }
+ ]
+}

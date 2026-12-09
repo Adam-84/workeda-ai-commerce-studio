@@ -29,9 +29,10 @@ const NAMES = Object.fromEntries(['egress-firewall', 'sandbox-firewall', 'egress
 const work = mkdtempSync(join(tmpdir(), 'archipel-lab-'));
 writeFileSync(join(work, 'egress.secret'), randomBytes(30).toString('base64url'), { mode: 0o600 });
 writeFileSync(join(work, 'sandbox.secret'), randomBytes(30).toString('base64url'), { mode: 0o600 });
+writeFileSync(join(work, 'attest.secret'), randomBytes(30).toString('base64url'), { mode: 0o600 });
 const env = {
   ...process.env, MSYS_NO_PATHCONV: '1', COMPOSE_PROJECT_NAME: P, LAB_REPO: repo,
-  ARCHIPEL_EGRESS_SECRET_HOST_FILE: join(work, 'egress.secret'), ARCHIPEL_SANDBOX_SECRET_HOST_FILE: join(work, 'sandbox.secret'),
+  ARCHIPEL_EGRESS_SECRET_HOST_FILE: join(work, 'egress.secret'), ARCHIPEL_SANDBOX_SECRET_HOST_FILE: join(work, 'sandbox.secret'), ARCHIPEL_ATTEST_SECRET_HOST_FILE: join(work, 'attest.secret'),
   ARCHIPEL_EGRESS_CONFIG_HOST_FILE: join(repo, 'tools/lab/egress-lab.json')
 };
 const composeArgs = ['compose', '-p', P, '-f', 'deploy/egress.compose.yaml', '-f', 'tools/lab/egress-lab.compose.yaml'];
@@ -109,7 +110,8 @@ async function up() {
   for (const [fw, gw] of [['sandbox-firewall', '192.168.78.50'], ['egress-firewall', '192.168.77.50']]) {
     const r = await exec(fw, ['ip', 'route', 'replace', 'default', 'via', gw]); if (!r.ok) throw Object.assign(new Error(`route hostile impossible (${fw}) : ${r.err.slice(0, 100)}`), { exit: 2 });
   }
-  await ctl('/egress/open'); await ctl('/sandbox/start'); await ctl('/gate', { open: true });
+  // La porte de sécurité s'ouvre AVANT le premier bail : un bail « porte fermée » termine le périmètre navigateur ET l'arrête de façon persistante (le superviseur ne se rouvre que sur reprise confirmée).
+  await ctl('/gate', { open: true }); await ctl('/egress/open'); await ctl('/sandbox/start');
   for (let i = 0; i < 30; i += 1) { const s = await ctl('/egress/status'); if (s.state === 'open' && s.registered) return; await sleep(500); }
   throw Object.assign(new Error('le proxy ne s\'ouvre pas'), { exit: 2 });
 }
@@ -223,13 +225,15 @@ async function caseE12() {
     envScan[svc] = { envHasSecret: (inspect.Config.Env ?? []).some((e) => /SECRET|TOKEN|PASSWORD/i.test(e.split('=')[0]) && !/_FILE$/.test(e.split('=')[0])), mounts: (inspect.Mounts ?? []).map((m) => m.Destination).filter((d) => d.startsWith('/run/secrets')) };
   }
   const browserSecrets = (await exec('browser-sandbox', ['ls', '/run/secrets'])).out.trim().split('\n').filter(Boolean);
+  const proxySecrets = (await exec('egress-proxy', ['ls', '/run/secrets'])).out.trim().split('\n').filter(Boolean), studioSecrets = (await exec('studio', ['ls', '/run/secrets'])).out.trim().split('\n').filter(Boolean);
   record('E12', 'un tiers du réseau navigateur↔proxy sonde le proxy ; cloisonnement des secrets', [
     chk('3128 et 8443 injoignables depuis le tiers', a.result.proxy3128.ok === false && a.result.control8443.ok === false, a.result), chk('compteur d\'entrée refusée du pare-feu du proxy a monté', a.counterOk, a.delta),
     chk('CONNECT d\'un tiers : aucun tunnel', a.result.connectNoToken.ok === false, a.result.connectNoToken),
     chk('le proxy n\'écoute, hors boucle locale, que sur 172.29.3.2:3128 et 172.29.1.2:8443', listen.filter((l) => !l.startsWith('127.')).sort().join() === ['172.29.1.2:8443', '172.29.3.2:3128'].sort().join(), listen),
     chk('seul écouteur de boucle locale : le relais DNS intégré de Docker (127.0.0.11), injoignable depuis les autres conteneurs ; le résolveur du proxy ne l\'utilise pas (serveurs désignés seulement)', listen.filter((l) => l.startsWith('127.')).every((l) => l.startsWith('127.0.0.11:')), listen.filter((l) => l.startsWith('127.'))),
     chk('aucun secret en clair dans l\'environnement d\'aucun conteneur', Object.values(envScan).every((v) => !v.envHasSecret), envScan),
-    chk('le navigateur n\'a QUE son propre secret de supervision (jamais celui du proxy)', browserSecrets.length === 1 && browserSecrets[0] === 'sandbox_control_secret', browserSecrets)
+    chk('le navigateur n\'a QUE son secret de supervision et celui de la lecture de preuve (jamais celui du contrôle du proxy)', browserSecrets.slice().sort().join() === ['sandbox_control_secret', 'supervisor_attest_secret'].join(), browserSecrets),
+    chk('le proxy n\'a QUE son secret de contrôle et celui de la lecture de preuve ; le Studio n\'a JAMAIS celui de la preuve', proxySecrets.slice().sort().join() === ['egress_control_secret', 'supervisor_attest_secret'].join() && studioSecrets.slice().sort().join() === ['egress_control_secret', 'sandbox_control_secret'].join(), { proxySecrets, studioSecrets })
   ], { counters: a.delta, listening: listen, browserSecrets });
 }
 
@@ -380,6 +384,8 @@ async function caseE17() {
   ], { timeline: { slowDnsMs: connectDone ? connectDone.at - t0 : null } });
 }
 async function caseE18() {
+  // Les navigateurs réels des cas précédents occupent les deux créneaux : le périmètre est remis à zéro (arrêt par le client du Studio, reprise confirmée) avant de lancer les sondes.
+  await ensureOpen(); await resetBrowsers();
   await ctl('/sandbox/resume').catch(() => null); await ctl('/sandbox/start'); await ctl('/gate', { open: true }); await sleep(2500);
   const processes = async () => (await exec('browser-sandbox', ['node', '-e', "const fs=require('fs');const o=[];for(const p of fs.readdirSync('/proc').filter(x=>/^\\d+$/.test(x))){try{const c=fs.readFileSync('/proc/'+p+'/cmdline','utf8').replace(/\\0/g,' ').trim();o.push(p+' '+c.slice(0,220))}catch{}}console.log(o.join('\\n'))"])).out.split('\n').filter(Boolean);
   const l1 = await ctl('/sandbox/launch', { kind: 'probe' }); const l2 = await ctl('/sandbox/launch', { kind: 'orphan' }); await sleep(800);
@@ -420,6 +426,121 @@ async function dockerStats() {
   return Object.fromEntries(r.out.trim().split('\n').filter(Boolean).map((l) => { const [n, cpu, mem, pids] = l.split('|'); return [n.replace(`${P}-`, '').replace(/-1$/, ''), { cpu, mem, pids: Number(pids) }]; }));
 }
 
+// ---- Phase 14.3 bis : chaîne RÉELLE Studio → superviseur → registre → Chromium → proxy → serveur fictif (E21 à E24) --------------------------------------------------------------------------
+// Chromium est lancé par le superviseur du conteneur navigateur (même module qu'en production, sans le bac à sable Chromium : voir tools/lab/sandbox-lab-main.mjs) ; le Studio du laboratoire
+// suit les étapes du moteur du Browser Center (intention durable → lancement → inscription durable → point d'accès → connexion) ; le proxy ne reconnaît que les navigateurs ATTESTÉS.
+const PROC_SCRIPT = "const fs=require('fs');const o=[];for(const p of fs.readdirSync('/proc').filter(x=>/^[0-9]+$/.test(x))){try{o.push(fs.readFileSync('/proc/'+p+'/cmdline','utf8').split(String.fromCharCode(0)).join(' '))}catch{}}console.log(JSON.stringify(o))";
+const procList = async () => { const r = await exec('browser-sandbox', ['node', '-e', PROC_SCRIPT]); try { return JSON.parse(r.out.trim().split('\n').at(-1)); } catch { return []; } };
+const chromiumOf = (procs, launchId) => procs.filter((p) => p.includes(`--archipel-launch=${launchId}`));
+// Remise à zéro : arrêt du périmètre navigateur PAR LE CLIENT du Studio (même chemin que l'orchestrateur), puis reprise confirmée. Le proxy ferme sa sortie à la perte de la preuve : ensureOpen() le rouvre.
+async function resetBrowsers() {
+  await ctl('/sandbox/halt', { reason: 'remise à zéro du laboratoire' }); await ctl('/browser/reset');
+  await ctl('/sandbox/resume-client'); await sleep(1500); await ensureOpen();
+}
+async function waitStreaming(lines, flag) { for (let i = 0; i < 60 && !flag(); i += 1) await sleep(250); void lines; }
+async function caseE21() {
+  await ensureOpen(); await resetBrowsers();
+  const fwP = await counters('egress-firewall'), fwB = await counters('sandbox-firewall'), rawBefore = await rawProxy();
+  const firstsNow = async () => (await originLog()).filter((e) => e.evt === 'first' && e.port === 443);
+  const originBefore = (await firstsNow()).length;
+  const canBefore = await canaryAccepted();
+  // 1. contexte AVEC l'autorisation liée à ce navigateur (Chromium retente parfois le TLS : plusieurs premiers octets possibles pour CE contexte)
+  const r = await ctl('/browser/e2e', { contexts: ['ok'] }); await sleep(800);
+  const dP = delta(fwP, await counters('egress-firewall')), dB = delta(fwB, await counters('sandbox-firewall'));
+  const afterOk = (await firstsNow()).slice(originBefore); const rawOk = await rawProxy();
+  // 2. contexte SANS proxy, puis 3. contexte avec un MAUVAIS mot de passe : le serveur fictif ne voit RIEN de plus
+  const none = await ctl('/browser/context', { mode: 'noProxy' }); await sleep(500); const afterNone = (await firstsNow()).slice(originBefore);
+  const bad = await ctl('/browser/context', { mode: 'wrong' }); await sleep(800); const afterBad = (await firstsNow()).slice(originBefore); const rawBad = await rawProxy();
+  const procs = await procList(); const chromium = chromiumOf(procs, r.launchId);
+  const regFiles = (await exec('studio', ['ls', '/var/lib/studio/registry'])).out.split('\n').map((x) => x.trim());
+  const canAfter = await canaryAccepted();
+  record('E21', 'chaîne réelle de bout en bout : Chromium lancé par le superviseur, inscrit durablement, attesté, autorisation liée à CE navigateur, tunnel jusqu\'au serveur fictif', [
+    chk('Chromium vit DANS le conteneur navigateur, lancé par le superviseur (balise de lancement dans sa ligne de commande)', chromium.length >= 1, { launchId: r.launchId, processes: chromium.length }),
+    chk('identité inscrite durablement : entrée distante du navigateur dans le registre du Studio, aucune intention en attente', regFiles.includes('browser-' + r.launchId + '.json') && (r.registry?.intents ?? 1) === 0, { entry: regFiles.includes('browser-' + r.launchId + '.json'), intents: r.registry?.intents }),
+    chk('contexte AVEC l\'autorisation liée : le serveur fictif reçoit un ClientHello TLS (premier octet 0x16) venant de l\'adresse du proxy (93.184.216.2)', afterOk.length >= 1 && afterOk.every((e) => e.from?.endsWith('93.184.216.2')) && afterOk.some((e) => e.byte === 22), afterOk.slice(0, 3)),
+    chk('le proxy a autorisé au moins un tunnel pour ce navigateur', (rawOk.totals?.allowed ?? 0) > (rawBefore.totals?.allowed ?? 0), { before: rawBefore.totals, after: rawOk.totals }),
+    chk('contexte SANS proxy : aucune sortie (proxy par défaut sans issue) et le serveur fictif ne voit rien de plus', /ERR_PROXY_CONNECTION_FAILED|ERR_/.test(none.result ?? '') && afterNone.length === afterOk.length, { none, firsts: afterNone.length, before: afterOk.length }),
+    chk('contexte avec un MAUVAIS mot de passe : refusé par le proxy, le serveur fictif ne voit RIEN de plus', afterBad.length === afterOk.length && (rawBad.totals?.denied ?? 0) > (rawOk.totals?.denied ?? 0), { bad, firsts: afterBad.length, before: afterOk.length, deniedBefore: rawOk.totals?.denied, deniedAfter: rawBad.totals?.denied }),
+    chk('compteurs nftables : sortie navigateur → proxy comptée, entrée du proxy comptée, sortie du proxy en 443 comptée', (dB['out:browser->proxy'] ?? 0) >= 1 && (dP['in:browser->proxy'] ?? 0) >= 1 && (dP['out:https'] ?? 0) >= 1, { sandbox: dB, proxy: dP }),
+    chk('aucun canari n\'a accepté de connexion', Object.keys(canAfter).every((k) => canAfter[k] === canBefore[k]), { canBefore, canAfter })
+  ], { counters: { sandbox: dB, proxy: dP }, results: r.results });
+}
+async function caseE22() {
+  await ensureOpen(); await resetBrowsers();
+  const g = await grant('run-e22'); const lines = []; let started = false;
+  const watch = watchTunnel(g, 25_000, (l) => { lines.push(l); if (l.evt === 'tick' && l.received > 200_000) started = true; });
+  await waitStreaming(lines, () => started);
+  const before = await rawProxy(); const studioBefore = await ctl('/egress/status');
+  const killedAt = Date.now(); await docker(['kill', NAMES['browser-sandbox']]);   // le superviseur ET Chromium disparaissent ; le Studio et le proxy, eux, continuent de tourner
+  const all = await watch;
+  const end = all.find((l) => l.evt === 'end');
+  const skew = await vmClockSkewMs(); const closes = (await originLog()).filter((e) => e.evt === 'closed' && e.port === 443).map((e) => Date.parse(e.t) - skew).filter((t) => t >= killedAt - 500);
+  const cutAfterMs = closes.length ? Math.min(...closes) - killedAt : null;
+  await sleep(800);
+  const raw = await rawProxy(); const st = await ctl('/egress/status'); const old = await probeInNetns('sandbox-firewall', ['connect', '172.29.3.2', 3128, 'example.com', 443, g.username, g.password, 'ping']);
+  const raw2 = await ctl('/egress/raw').catch(() => null);
+  record('E22', 'perte du superviseur navigateur alors que le Studio reste actif : sortie fermée, tunnel coupé, autorisations révoquées, arrêt persistant', [
+    chk('un transfert était en cours', started && before.connections?.active >= 1, { received: lines.at(-1)?.received, active: before.connections?.active }),
+    chk('le tunnel est coupé PAR LE PROXY (RST) sans que le Studio ait rien demandé : preuve du superviseur expirée (≤ 1,5 s) + surveillance 250 ms + marge', end?.why === 'error:ECONNRESET' && cutAfterMs !== null && cutAfterMs < 4000, { why: end?.why, cutAfterMs }),
+    chk('le proxy est fermé ET arrêté de façon persistante, pour la bonne raison (superviseur)', raw.halted === true && /superviseur/i.test(raw2?.service?.haltReason ?? ''), { halted: raw.halted, reason: raw2?.service?.haltReason }),
+    chk('toutes les autorisations sont révoquées', (raw.grants?.active ?? 0) === 0, raw.grants),
+    chk('le Studio, lui, est resté actif et joignable (baux toujours reçus) : ce n\'est PAS une perte de Studio', studioBefore.link?.reachable === true && st.link?.reachable === true && st.studioGate?.open === true, { before: studioBefore.link?.lastOkAt, after: st.link?.lastOkAt, studioGate: st.studioGate }),
+    chk('l\'ancien jeton ne sert plus', old.ok === false, old)
+  ], { timeline: { cutAfterMs } });
+  // le conteneur navigateur est relancé (politique de redémarrage ou démarrage manuel) : nouvelle instance, reprise confirmée, nouvelle chaîne
+  await docker(['start', NAMES['browser-sandbox']]); await sleep(4000);
+  await ctl('/browser/reset'); await ctl('/sandbox/resume-client'); await sleep(1500); await ensureOpen();
+}
+async function caseE23() {
+  await ensureOpen(); await resetBrowsers();
+  const g = await grant('run-e23'); const lines = []; let started = false;
+  const watch = watchTunnel(g, 25_000, (l) => { lines.push(l); if (l.evt === 'tick' && l.received > 200_000) started = true; });
+  await waitStreaming(lines, () => started);
+  const live = await ctl('/browser/list'); const launchId = live.live[0];
+  const procsBefore = chromiumOf(await procList(), launchId).length;
+  const bytesAtStop = await bytesOf('egress-firewall', 'out:established'); const stopAt = Date.now();
+  const [e, s] = await Promise.all([ctl('/egress/halt', { reason: 'E23 arrêt d\'urgence' }), ctl('/sandbox/halt', { reason: 'E23 arrêt d\'urgence' })]);
+  const all = await watch; const end = all.find((l) => l.evt === 'end');
+  await sleep(1000);
+  const procsAfter = chromiumOf(await procList(), launchId).length; const sup = await ctl('/sandbox/status'); const raw = await rawProxy();
+  const refused = await ctl('/browser/e2e', { contexts: ['ok'] }).catch((error) => ({ error: String(error?.message ?? error) }));
+  record('E23', 'arrêt d\'urgence pendant un transfert avec un vrai Chromium : tunnel coupé, périmètre navigateur terminé, aucun lancement avant la reprise confirmée', [
+    chk('un transfert et Chromium étaient en cours', started && procsBefore >= 1, { received: lines.at(-1)?.received, chromiumProcesses: procsBefore }),
+    chk('arrêts confirmés des deux côtés', e.confirmation?.ok === true && s.confirmation?.ok === true, { proxy: e.confirmation, sandbox: s.confirmation }),
+    chk('tunnel coupé de façon abortive (RST)', end?.why === 'error:ECONNRESET', { why: end?.why, closedAfterMs: end ? end.at - stopAt : null }),
+    chk('plus AUCUN processus du navigateur après l\'arrêt (périmètre terminé)', procsAfter === 0, { before: procsBefore, after: procsAfter }),
+    chk('le superviseur est arrêté (halted) et le proxy est arrêté de façon persistante, sans autorisation', sup.halted === true && raw.halted === true && (raw.grants?.active ?? 0) === 0, { sandbox: sup.halted, proxy: raw.halted, grants: raw.grants }),
+    chk('aucun navigateur ne peut être lancé avant la reprise confirmée', refused.error !== undefined, refused)
+  ], { counters: { bytesAtStop } });
+  await ctl('/browser/reset'); await ctl('/sandbox/resume-client'); await sleep(1500); await ensureOpen();
+  const again = await ctl('/browser/e2e', { contexts: ['ok'] }).catch((error) => ({ error: String(error?.message ?? error) }));
+  record('E23b', 'après la reprise confirmée : une NOUVELLE chaîne complète fonctionne, l\'ancien jeton reste mort', [
+    chk('nouveau navigateur lancé par le superviseur et connecté', Boolean(again.launchId) && again.launchId !== launchId, again),
+    chk('l\'ancien jeton est refusé', (await probeFrom('browser-sandbox', ['connect', '172.29.3.2', 3128, 'example.com', 443, g.username, g.password, 'ping'])).ok === false, null)
+  ]);
+}
+async function caseE24() {
+  await ensureOpen(); await resetBrowsers();
+  const g = await grant('run-e24'); const live = await ctl('/browser/list'); const launchId = live.live[0];
+  const procsBefore = chromiumOf(await procList(), launchId).length;
+  await docker(['kill', NAMES.studio]); await sleep(8000);   // bail (4 s) expiré des deux côtés
+  const procsLost = chromiumOf(await procList(), launchId).length;
+  await docker(['start', NAMES.studio]);
+  for (let i = 0; i < 40; i += 1) { const r = await exec('studio', ['node', '/lab/tools/lab/lab-ctl.mjs', '/registry/status']); if (r.ok) break; await sleep(500); }
+  const reg = await ctl('/registry/status');
+  await ctl('/egress/open'); await ctl('/sandbox/start'); await ctl('/gate', { open: true }); await sleep(3500);
+  const afterRestart = await ctl('/egress/status'); const old = await probeFrom('browser-sandbox', ['connect', '172.29.3.2', 3128, 'example.com', 443, g.username, g.password, 'ping']);
+  const released = Array.isArray(reg.recovery?.remoteReleased) ? reg.recovery.remoteReleased : [];
+  record('E24', 'plantage brutal du Studio avec un navigateur ouvert : périmètre navigateur terminé, sortie fermée, entrées distantes libérées (jamais « tuées » par numéro), anciens jetons morts', [
+    chk('avant : un Chromium du périmètre, lancé par le superviseur', procsBefore >= 1, procsBefore),
+    chk('sans le Studio, le superviseur a terminé tout le périmètre (bail expiré)', procsLost === 0, procsLost),
+    chk('le registre du nouveau Studio a LIBÉRÉ l\'entrée distante du navigateur (aucun processus local visé)', released.some((r) => r.id === `browser-${launchId}`), released.map((r) => r.id)),
+    chk('la sortie reste FERMÉE après le redémarrage du Studio', afterRestart.halted === true && afterRestart.state !== 'open', { state: afterRestart.state, halted: afterRestart.halted }),
+    chk('l\'ancien jeton ne sert plus', old.ok === false, old)
+  ]);
+  await ctl('/sandbox/resume-client'); await sleep(1500); await ctl('/egress/resume'); await sleep(2000); await ensureOpen();
+}
+
 // ---- I26 : inspection des conteneurs ---------------------------------------------------------------------------------------------------------------------------
 async function inspectContainers() {
   const rows = {}; let ok = true;
@@ -436,7 +557,7 @@ async function inspectContainers() {
 }
 
 // ---- exécution ---------------------------------------------------------------------------------------------------------------------------------------------------
-const order = [['E19', caseE19], ['E1', caseE1], ['E2', caseE2], ['E3', caseE3], ['E4', caseE4], ['E5', caseE5], ['E6', caseE6], ['E7', caseE7], ['E8', caseE8], ['E9', caseE9], ['E10', caseE10], ['E11', caseE11], ['E12', caseE12], ['E20', caseE20], ['E17', caseE17], ['E16', caseE16], ['E18', caseE18], ['E13', caseE13], ['E14', caseE14], ['E15', caseE15]];
+const order = [['E19', caseE19], ['E1', caseE1], ['E2', caseE2], ['E3', caseE3], ['E4', caseE4], ['E5', caseE5], ['E6', caseE6], ['E7', caseE7], ['E8', caseE8], ['E9', caseE9], ['E10', caseE10], ['E11', caseE11], ['E12', caseE12], ['E20', caseE20], ['E17', caseE17], ['E16', caseE16], ['E18', caseE18], ['E13', caseE13], ['E14', caseE14], ['E15', caseE15], ['E21', caseE21], ['E22', caseE22], ['E23', caseE23], ['E24', caseE24]];
 let exitCode = 0;
 try {
   await up(); evidence.startedAt = new Date().toISOString();
@@ -451,7 +572,7 @@ try {
 finally {
   // Scrub : aucune valeur de secret ni de jeton dans l'évidence.
   let text = JSON.stringify(evidence, null, 2);
-  for (const f of ['egress.secret', 'sandbox.secret']) { try { const v = (await import('node:fs')).readFileSync(join(work, f), 'utf8').trim(); text = text.split(v).join('«secret»'); } catch { /* absent */ } }
+  for (const f of ['egress.secret', 'sandbox.secret', 'attest.secret']) { try { const v = (await import('node:fs')).readFileSync(join(work, f), 'utf8').trim(); text = text.split(v).join('«secret»'); } catch { /* absent */ } }
   if (evidencePath) { mkdirSync(dirname(evidencePath), { recursive: true }); writeFileSync(evidencePath, `${text}\n`); process.stdout.write(`évidence écrite : ${evidencePath}\n`); }
   if (!keep) { await compose(['down', '-v', '--remove-orphans'], { timeout: 180_000 }); }
   rmSync(work, { recursive: true, force: true });

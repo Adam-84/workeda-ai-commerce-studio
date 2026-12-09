@@ -4,8 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -16,7 +15,11 @@ import { loadAgentFiles } from '../src/agent-files.js';
 import { findSecret } from '../src/memory-core.js';
 import { run } from '../src/memory-cli.js';
 
-const tmp = () => mkdtempSync(join(tmpdir(), 'archipel-review-'));
+import { testDirectories } from './helpers/test-directories.js';
+
+const createTestDirectory = testDirectories(test, 'archipel-review-');
+
+const tmp = () => createTestDirectory();
 const PROFILES = [
   { slug: 'lucas', displayName: 'Lucas', role: 'Catalogue', department: 'Catalogue' },
   { slug: 'noah', displayName: 'Noah', role: 'Veille', department: 'Marketing' }

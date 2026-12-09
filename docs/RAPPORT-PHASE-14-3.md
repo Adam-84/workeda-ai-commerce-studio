@@ -2,6 +2,8 @@
 
 Date : 9 décembre 2026. Aucune navigation externe, aucun appel IA, aucun achat, aucune PR, aucune fusion, aucun déploiement. Laboratoire Docker local uniquement (faux serveurs). **L4 n'est PAS déclaré validé.**
 
+> **Mise à jour (14.3 bis)** : ce rapport décrit l'état à la fin de la 14.3. Le contre-audit a montré que le montage ne démontrait pas encore la chaîne Chromium de production ; la 14.3 bis l'intègre et la prouve (`docs/RAPPORT-PHASE-14-3-BIS.md`). Les mentions « rien n'est poussé » ci-dessous sont historiques : le code 14.3 est poussé (`9cd1902`, CI Linux verte, exécution 48372141100).
+
 ## 1. Résumé
 
 | Élément | Résultat |

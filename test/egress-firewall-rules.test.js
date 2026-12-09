@@ -125,6 +125,10 @@ test('F-10 — images : versions de Node alignées (24.22.1), jamais « latest �
 test('F-11 — le service du proxy n\'a aucun mode de test : aucune variable d\'environnement dans le service, aucune injection de transport accessible depuis l\'entrée', () => {
   const service = read('src/egress-service.js'), main = read('src/egress-service-main.js'), channel = read('src/control-channel.js'), supervisor = read('src/sandbox-supervisor.js');
   for (const [name, src] of Object.entries({ service, channel, supervisor })) assert.ok(!/process\.env/.test(src), `${name} : aucune lecture d'environnement`);
-  assert.ok(!/dial|resolver|now|readFile/.test(/createEgressService\(\{([\s\S]*?)\}\);/.exec(main)?.[1] ?? 'x'), 'l\'entrée ne transmet ni transport, ni résolveur, ni horloge');
+  // Les OPTIONS transmises (clés), pas les mots : la lecture de preuve (14.3 bis) lit légitimement un fichier de secret, mais l'entrée ne passe ni transport, ni résolveur, ni horloge, ni lecteur d'état.
+  const options = /createEgressService\(\{([\s\S]*?)\n  \}\);/.exec(main)?.[1] ?? 'x';
+  assert.ok(!/(^|[\s,{])(dial|resolver|now|readFile|write)\s*:/.test(options), 'l\'entrée ne transmet ni transport, ni résolveur, ni horloge');
+  assert.match(options, /supervisor:/, 'la lecture de preuve du superviseur est bien transmise par l\'entrée');
+  assert.match(main, /path: '\/v1\/attest'/, 'et elle n\'appelle que /v1/attest');
   assert.match(main, /0\\\.0\\\.0\\\.0\|::/, 'l\'écoute sur toutes les interfaces est refusée');
 });

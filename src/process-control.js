@@ -26,6 +26,10 @@ const run = (file, args) => new Promise((resolve) => {
 
 // Descendants (enfants, petits-enfants…) d'un processus, d'après la table des processus du système. Échec → liste vide (l'appelant le signale).
 export async function listDescendants(rootPid, { platform = process.platform, exec = run } = {}) {
+  if (platform === 'linux') {
+    const snapshot = await processTable({ platform });
+    return snapshot.ok ? { pids: descendantsIn(snapshot.table, rootPid, 200), error: null } : { pids: [], error: snapshot.error };
+  }
   const table = platform === 'win32'
     ? await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToFileTimeUtc())" }'])
     : await exec('ps', ['-Ao', 'pid=,ppid=']);

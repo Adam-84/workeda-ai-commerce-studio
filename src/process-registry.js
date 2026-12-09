@@ -77,12 +77,16 @@ export function createProcessRegistry({
     entry.checksum = checksum(entry);
     const file = pathOf(entry.id), tmp = `${file}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
-      mkdirSync(dir, { recursive: true });
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
       const fd = openSync(tmp, 'w', 0o600);
       try { writeSync(fd, JSON.stringify(entry)); fsyncSync(fd); } finally { closeSync(fd); }
       if (existsSync(file)) { const previous = parse(file, entry.id); if (previous.entry) { try { copyFileSync(file, `${file}.bak`); } catch { /* la sauvegarde est facultative */ } } }
       let attempt = 0;
       for (;;) { try { rename(tmp, file); break; } catch (error) { if (++attempt >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * attempt); } }
+      if (process.platform === 'linux') {
+        const parent = openSync(dir, 'r');
+        try { fsyncSync(parent); } finally { closeSync(parent); }
+      }
       return true;
     } catch (error) {
       try { rmSync(tmp, { force: true }); } catch { /* sans conséquence */ }
@@ -113,12 +117,11 @@ export function createProcessRegistry({
     };
     for (const d of dirs) { const ok = safeDir(d); if (ok && !entry.dirs.includes(ok)) entry.dirs.push(ok); }
     live.set(id, entry);
-    write(entry); // d'abord le numéro (le Studio peut planter avant d'avoir lu l'heure de départ), puis l'identité
-    if (launchId) settleIntent(launchId); // l'intention n'est retirée qu'APRÈS l'écriture du numéro : il n'existe aucun instant sans trace
+    write(entry);
     ensureTimer();
-    return track(identify(entry));
+    return track(identify(entry, launchId));
   }
-  async function identify(entry) {
+  async function identify(entry, launchId) {
     await ready;
     if (entry.studio.start === null && own?.start) entry.studio.start = own.start;
     const t = await table();
@@ -126,7 +129,10 @@ export function createProcessRegistry({
       const rec = t.table.get(entry.root.pid);
       if (rec) { entry.root.start = rec.start; entry.root.name = rec.name; entry.descendants = collect(t.table, entry); }
     }
-    if (live.get(entry.id) === entry) write(entry);
+    if (live.get(entry.id) === entry && write(entry) && entry.root.start && entry.root.name && launchId) {
+      const confirmed = parse(pathOf(entry.id), entry.id).entry;
+      if (confirmed?.root.start === entry.root.start && confirmed.root.pid === entry.root.pid) settleIntent(launchId);
+    }
     return entry;
   }
   const register = (input) => open({ ...input, id: fileId(input.runId), kind: input.kind === 'reply' ? 'reply' : 'task' });
@@ -134,12 +140,12 @@ export function createProcessRegistry({
 
   // Inscription VÉRIFIÉE (Phase 14.2, condition C2) : contrairement à register/attach (au mieux), le résultat dit si le processus est réellement connu du registre.
   // « ok » seulement si l'entrée est écrite, relue et valide, et si l'identité (heure de départ + nom) a été relevée. Sinon { ok:false, reason } : l'appelant DOIT refuser de démarrer.
-  async function enroll({ id, kind = 'proxy', pid, mode = null }) {
+  async function enroll({ id, kind = 'proxy', pid, mode = null, launchId = null }) {
     if (closed) return { ok: false, reason: 'registre fermé' };
-    if (kind !== 'proxy') return { ok: false, reason: 'type de processus non pris en charge pour une inscription vérifiée' };
+    if (kind !== 'proxy' && kind !== 'chromium') return { ok: false, reason: 'type de processus non pris en charge pour une inscription vérifiée' };
     const key = fileId(id ?? `proxy-${pid}`), before = writeErrors;
     let entry;
-    try { entry = await open({ id: key, kind, pid, mode }); } catch (error) { return { ok: false, reason: `inscription impossible : ${String(error?.message ?? error).slice(0, 120)}` }; }
+    try { entry = await open({ id: key, kind, pid, mode, launchId }); } catch (error) { return { ok: false, reason: `inscription impossible : ${String(error?.message ?? error).slice(0, 120)}` }; }
     if (!entry) return { ok: false, reason: 'numéro de processus invalide' };
     if (writeErrors !== before) return { ok: false, reason: `écriture du registre en échec : ${lastWriteError ?? 'cause inconnue'}` };
     if (entry.root.start === null || !entry.root.name) return { ok: false, reason: 'identité du processus non relevée (heure de départ ou nom manquant)' };
@@ -154,7 +160,9 @@ export function createProcessRegistry({
   // et renvoie la balise à porter par le processus (argument de ligne de commande et/ou variable d'environnement). { ok:false } = NE PAS lancer.
   const intents = new Map();   // launchId → id du fichier
   const remotes = new Map();   // id → entrée (services d'autres conteneurs)
-  function intend({ kind = 'chromium', runId = null, agentId = null, missionId = null, mode = null, dirs = [] } = {}) {
+  // `supervised` : le navigateur sera créé par le superviseur d'un AUTRE conteneur (aucun processus local ne naît). Son intention en attente ne ferme pas la porte de sortie : un navigateur non inscrit ne
+  // peut ni être attesté au proxy, ni être joint, et le superviseur le termine seul au bout du délai d'inscription ; fermer la porte à chaque lancement couperait aussi les autres sessions.
+  function intend({ kind = 'chromium', runId = null, agentId = null, missionId = null, mode = null, dirs = [], supervised = false } = {}) {
     if (closed) return { ok: false, reason: 'registre fermé' };
     const launchId = randomBytes(12).toString('hex'), id = `i-${launchId}`, perimeter = kernel.own?.() ?? {};
     const entry = {
@@ -167,10 +175,10 @@ export function createProcessRegistry({
     if (!write(entry) || writeErrors !== before) { noteFailure(id, `intention de lancement non écrite : ${lastWriteError ?? 'cause inconnue'}`); return { ok: false, reason: `intention de lancement non écrite : ${lastWriteError ?? 'cause inconnue'}` }; }
     const back = parse(pathOf(id), id);
     if (!back.entry || back.entry.intent?.launchId !== launchId) { noteFailure(id, 'intention de lancement non relue'); return { ok: false, reason: `relecture de l'intention en échec (${back.error ?? 'entrée différente'})` }; }
-    intents.set(launchId, id);
+    intents.set(launchId, { id, kind: entry.kind, supervised: supervised === true });
     return { ok: true, launchId, id, arg: `${LAUNCH_ARG}${launchId}`, env: { [LAUNCH_ENV]: launchId } };
   }
-  function settleIntent(launchId) { const id = intents.get(launchId); if (id) { forget(id); intents.delete(launchId); clearFailure(id); } }
+  function settleIntent(launchId) { const id = intents.get(launchId)?.id; if (id) { forget(id); intents.delete(launchId); clearFailure(id); } }
   // Le lancement a échoué AVANT la création d'un processus : l'intention est retirée (rien n'a été lancé).
   const abandonIntent = (launchId) => settleIntent(launchId);
 
@@ -196,6 +204,29 @@ export function createProcessRegistry({
     return { ok: true, id: key, instanceId: inst };
   }
   const forgetRemote = (id) => { const key = fileId(id); remotes.delete(key); forget(key); };
+
+  // Inscription VÉRIFIÉE d'un NAVIGATEUR qui vit dans le conteneur « Browser Sandbox » (Phase 14.3 bis). Le numéro de processus n'a de sens que dans l'espace de noms de ce conteneur : il est
+  // consigné (diagnostic) mais jamais utilisé comme cible locale (root.pid nul). L'intention de lancement n'est retirée qu'APRÈS écriture ET relecture de l'identité complète.
+  async function enrollBrowser({ launchId, instanceId, pid, start, mode = null } = {}) {
+    if (closed) return { ok: false, reason: 'registre fermé' };
+    if (typeof launchId !== 'string' || !LAUNCH_ID.test(launchId)) return { ok: false, reason: 'identifiant de lancement invalide' };
+    if (typeof instanceId !== 'string' || !/^[0-9a-f]{24}$/.test(instanceId) || !Number.isInteger(pid) || pid < 1 || typeof start !== 'string' || !start) return { ok: false, reason: 'identité du navigateur incomplète' };
+    if (!intents.has(launchId)) return { ok: false, reason: 'aucune intention de lancement durable pour ce navigateur' };
+    const key = fileId(`browser-${launchId}`), before = writeErrors;
+    const entry = {
+      v: SCHEMA, id: key, kind: 'sandbox', runId: null, taskId: null, agentId: null, missionId: null, mode: text(mode, 20), state: 'running', boot: bootId,
+      studio: { pid: own?.pid ?? process.pid, start: own?.start ?? null }, spawnedAt: now().toISOString(), updatedAt: null, root: { pid: null, start: null, name: null }, descendants: [], dirs: [],
+      remote: { instanceId, pid, startedAt: text(start, 40), service: 'browser', launchId }, checksum: ''
+    };
+    await ready;
+    if (entry.studio.start === null && own?.start) entry.studio.start = own.start;
+    if (!write(entry) || writeErrors !== before) return { ok: false, reason: `écriture du registre en échec : ${lastWriteError ?? 'cause inconnue'}` };
+    const back = parse(pathOf(key), key);
+    if (!back.entry || back.entry.remote?.launchId !== launchId || back.entry.remote?.pid !== pid || back.entry.remote?.startedAt !== text(start, 40)) return { ok: false, reason: `relecture du registre en échec (${back.error ?? 'entrée différente'})` };
+    remotes.set(key, entry);
+    settleIntent(launchId);
+    return { ok: true, id: key, launchId };
+  }
 
   // Lancements dont l'inscription a échoué (Chromium : le moteur ne peut pas lire le numéro, le registre refuse…). Ils ferment la porte de sortie jusqu'à la fin du processus (clearFailure).
   const failures = new Map();
@@ -415,11 +446,11 @@ export function createProcessRegistry({
   }
 
   return {
-    ready, register, attach, enroll, enrollRemote, forgetRemote, intend, abandonIntent, noteFailure, clearFailure, addDir, refresh, finish, recover,
+    ready, register, attach, enroll, enrollRemote, enrollBrowser, forgetRemote, intend, abandonIntent, noteFailure, clearFailure, addDir, refresh, finish, recover,
     settle: async () => { while (pending.size) await Promise.allSettled([...pending]); },
     lastRecovery: () => lastRecovery,
     entries: () => [...live.values()].map((e) => ({ id: e.id, kind: e.kind, runId: e.runId, taskId: e.taskId, state: e.state, pid: e.root.pid, descendants: e.descendants.length })),
-    status: () => ({ tracked: live.size, intents: intents.size, remotes: remotes.size, writeErrors, lastWriteError, unregistered: failures.size, lastRegistrationError, dir: basename(dir) }),
+    status: () => ({ tracked: live.size, intents: intents.size, browserIntents: [...intents.values()].filter((intent) => intent.kind === 'chromium' && !intent.supervised).length, supervisedIntents: [...intents.values()].filter((intent) => intent.supervised).length, remotes: remotes.size, writeErrors, lastWriteError, unregistered: failures.size, lastRegistrationError, dir: basename(dir) }),
     close: () => { closed = true; clearInterval(timer); timer = null; }
   };
 }

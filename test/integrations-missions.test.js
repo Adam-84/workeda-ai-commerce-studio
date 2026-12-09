@@ -3,8 +3,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStudio } from '../src/studio.js';
@@ -14,12 +12,16 @@ import { createOrchestrator } from '../src/comm-run.js';
 import { createSecretStore, testProtector } from '../src/secret-store.js';
 import { createSimDsers, createSimTrack17, shopCatalog, PII } from './helpers/sim-servers.js';
 
+import { testDirectories } from './helpers/test-directories.js';
+
+const createTestDirectory = testDirectories(test, 'archipel-im-');
+
 const { profiles } = loadAgentFiles(fileURLToPath(new URL('../.claude/agents', import.meta.url)));
 const J = JSON.stringify;
 
 async function setup(script, { connect = true, grants = [], dsers = {}, file = ':memory:', journalDir } = {}) {
   const sim = createSimDsers(dsers), t17 = createSimTrack17();
-  const secrets = createSecretStore({ dir: mkdtempSync(join(tmpdir(), 'archipel-im-')), protector: testProtector() });
+  const secrets = createSecretStore({ dir: createTestDirectory(), protector: testProtector() });
   const fetchImpl = (u, i) => (String(u).includes('17track') ? t17.fetch(u, i) : sim.fetch(u, i));
   const studio = createStudio(file, { secrets, env: { ARCHIPEL_ALLOW_REAL_NETWORK: '1' }, integrationsFetch: fetchImpl, commJournalDir: journalDir, redirectUri: 'http://127.0.0.1:4318/api/integrations/dsers/callback' });
   studio.syncAgentFiles(profiles);
@@ -38,7 +40,7 @@ const ok = J({ report: 'Analyse faite à partir des relevés fournis.', status: 
 
 test('journal : erreurs, observations, références et accusés des intégrations restent locaux', async () => {
   const marker = 'DETAIL-FOURNISSEUR-LOCAL-UNIQUEMENT';
-  const dir = mkdtempSync(join(tmpdir(), 'archipel-journal-'));
+  const dir = createTestDirectory('archipel-journal-');
   const s = await setup({}, { connect: false, journalDir: dir });
   const task = s.comm.createTask({ assigneeId: s.ids.lucas, instruction: 'Analyser', withIntegrations: ['dsers'] }).task;
   const run = s.comm.startRun({ agentId: s.ids.lucas, kind: 'task', taskId: task.id, threadId: task.threadId });
@@ -125,7 +127,7 @@ test('tâche autorisée à lire le web : aucune donnée DSers/17TRACK fournie (p
 });
 
 test('journal portable : l’intégration demandée voyage, aucune donnée ni secret', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'archipel-journal-'));
+  const dir = createTestDirectory('archipel-journal-');
   const s = await setup({ Lucas: () => ok }, { journalDir: dir, grants: [['dsers', 'lucas']] });
   const t = s.comm.createTask({ assigneeId: s.ids.lucas, instruction: 'Rapprocher', withIntegrations: ['dsers'] }).task;
   s.orch.pump(); await s.orch.idle();
@@ -187,7 +189,7 @@ test('API : refusée depuis une autre origine ou un autre nom d’hôte ; aucune
 
 test('réseau réel non autorisé : la connexion est refusée avec explication, aucune requête sortante', async () => {
   const sim = createSimDsers();
-  const secrets = createSecretStore({ dir: mkdtempSync(join(tmpdir(), 'archipel-im-')), protector: testProtector() });
+  const secrets = createSecretStore({ dir: createTestDirectory(), protector: testProtector() });
   const studio = createStudio(':memory:', { secrets, env: {}, integrationsFetch: sim.fetch });
   studio.integrations.store.patch('dsers', { settings: { plan: 'advanced' } });
   const a = await api(studio);
@@ -198,7 +200,7 @@ test('réseau réel non autorisé : la connexion est refusée avec explication, 
 });
 
 test('revue Codex #1 : le rapport issu de données DSers n’est transmis ni à un agent sans le même accès, ni à une tâche web, ni au journal git', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'archipel-journal-'));
+  const dir = createTestDirectory('archipel-journal-');
   const s = await setup({ Lucas: () => J({ report: 'RAPPORT-FOURNISSEUR-CONFIDENTIEL : marge 42 % chez Fournisseur 3.', status: 'done', sources: [{ label: 'SOURCE-LIBELLE-CONFIDENTIEL', url: 'https://example.com/x' }] }), Noah: () => ok }, { journalDir: dir, grants: [['dsers', 'lucas']] });
   const lucas = s.comm.createTask({ assigneeId: s.ids.lucas, instruction: 'Analyser les fournisseurs DSers', withIntegrations: ['dsers'] }).task;
   s.orch.pump(); await s.orch.idle();
@@ -222,7 +224,7 @@ test('revue Codex (2e passe) : délégation issue de données DSers → refusée
   const { readFileSync, readdirSync } = await import('node:fs');
   const journalOf = (dir) => readdirSync(dir).map((f) => readFileSync(join(dir, f), 'utf8')).join(String.fromCharCode(10));
   // sans accès pour Lucas : aucune tâche créée, aucune trace
-  const d1 = mkdtempSync(join(tmpdir(), 'archipel-journal-'));
+  const d1 = createTestDirectory('archipel-journal-');
   const a = await setup(script, { journalDir: d1, grants: [['dsers', 'alexander']] });
   const r1 = a.comm.createTask({ assigneeId: a.ids.alexander, instruction: 'Coordonner', withIntegrations: ['dsers'], requiresApproval: false }).task;
   a.orch.pump(); await a.orch.idle();
@@ -230,7 +232,7 @@ test('revue Codex (2e passe) : délégation issue de données DSers → refusée
   assert.equal(a.calls.filter((c) => c.name === 'Lucas').length, 0);
   assert.ok(!journalOf(d1).includes(SECRET), 'donnée dans le journal (refus)');
   // avec accès : la tâche tourne, mais son contenu écrit par un agent ne voyage pas
-  const d2 = mkdtempSync(join(tmpdir(), 'archipel-journal-'));
+  const d2 = createTestDirectory('archipel-journal-');
   const b = await setup(script, { journalDir: d2, grants: [['dsers', 'alexander'], ['dsers', 'lucas']] });
   const r2 = b.comm.createTask({ assigneeId: b.ids.alexander, instruction: 'Coordonner', withIntegrations: ['dsers'], requiresApproval: false }).task;
   b.orch.pump(); await b.orch.idle();

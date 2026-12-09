@@ -9,6 +9,7 @@
 //   ARCHIPEL_EGRESS_CONTROL_BIND « ip:port » d'écoute du contrôle (réseau du Studio)
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
+import { controlRequest } from './control-channel.js';
 import { createEgressService } from './egress-service.js';
 
 const fail = (message) => { process.stderr.write(`egress-proxy : démarrage refusé : ${message}\n`); process.exit(78); };
@@ -32,6 +33,11 @@ try {
   service = createEgressService({
     allowlist: config.allowlist, dnsServers: config.dnsServers, profile: config.profile ?? 'vps-4g-2cpu', secret,
     stateFile: need('ARCHIPEL_EGRESS_STATE_FILE'), proxyBind: bind('ARCHIPEL_EGRESS_PROXY_BIND'), controlBind: bind('ARCHIPEL_EGRESS_CONTROL_BIND'),
+    supervisor: process.env.ARCHIPEL_SUPERVISOR_ATTEST ? (() => {
+      const address = bind('ARCHIPEL_SUPERVISOR_ATTEST');
+      const proofSecret = readFileSync(need('ARCHIPEL_SUPERVISOR_ATTEST_SECRET_FILE'), 'utf8').trim();
+      return (challenge) => controlRequest({ ...address, secret: proofSecret, path: '/v1/attest', body: { challenge }, timeoutMs: 650 });
+    })() : null,
     log: (event) => process.stdout.write(`${JSON.stringify(event)}\n`)
   });
 } catch (error) { fail(error.message); }

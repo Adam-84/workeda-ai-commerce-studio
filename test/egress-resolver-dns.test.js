@@ -1,11 +1,13 @@
 // Phase 14.3 (§8) — le résolveur du proxy face à un VRAI protocole DNS (UDP et TCP) servi par un faux serveur local : réponse tronquée, serveur indisponible, délai, annulation, aucun repli
 // sur le résolveur du système. Aucun accès au réseau réel : le faux serveur écoute sur la boucle locale.
-import { test } from 'node:test';
+import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { createEgressResolver } from '../src/egress-resolver.js';
 import { createFakeDns } from '../tools/lab/fake-dns.mjs';
 
+// Chaque épreuve a un délai : un blocage (port pris, machine saturée) devient un ÉCHEC lisible, jamais une suite qui ne finit pas.
+const test = Object.assign((name, fn) => nodeTest(name, { timeout: 20_000 }, fn), { afterEach: nodeTest.afterEach });
 const cleanup = [];
 test.afterEach(async () => { while (cleanup.length) { try { await cleanup.pop()(); } catch { /* déjà fermé */ } } });
 async function dnsServer(options = {}) {

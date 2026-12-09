@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "phase": "14.3 bis",
+  "note": "Plantage brutal (SIGKILL) du Studio a chaque etape du lancement, vrai /proc Linux (conteneur Docker sans reseau), apres les corrections 14.3 bis.",
+  "results": [
+    {
+      "step": "a",
+      "crashedBySignal": "SIGKILL",
+      "targetAliveBeforeRecovery": null,
+      "targetAliveAfterRecovery": null,
+      "terminated": 0,
+      "unidentified": 0,
+      "entriesLeft": 0,
+      "complete": true
+    },
+    {
+      "step": "b",
+      "crashedBySignal": "SIGKILL",
+      "targetAliveBeforeRecovery": true,
+      "targetAliveAfterRecovery": false,
+      "terminated": 1,
+      "unidentified": 0,
+      "entriesLeft": 0,
+      "complete": true
+    },
+    {
+      "step": "c",
+      "crashedBySignal": "SIGKILL",
+      "targetAliveBeforeRecovery": true,
+      "targetAliveAfterRecovery": false,
+      "terminated": 1,
+      "unidentified": 0,
+      "entriesLeft": 0,
+      "complete": true
+    }
+  ]
+}

@@ -16,10 +16,11 @@ const ID = /^[0-9a-f]{24}$/;
 
 export function createEgressClient({
   host, port, secret, registry = null, leaseEveryMs = 2_000, leaseTtlMs = 6_000, requireIsolation = true, request = controlRequest, now = Date.now,
-  name = 'egress-proxy', requestTimeoutMs = 2_500, haltRetries = 12, haltRetryMs = 500, perimeter = ownPerimeter()
+  name = 'egress-proxy', requestTimeoutMs = 2_500, haltRetries = 12, haltRetryMs = 500, perimeter = ownPerimeter(), session: sharedSession = null
 } = {}) {
   if (!host || !Number.isInteger(port)) throw new TypeError('Adresse du service de contrôle requise.');
-  const session = randomBytes(12).toString('hex'); // propre à CE démarrage du Studio : un Studio relancé a une autre session (le proxy s'arrête alors de façon persistante)
+  // Phase 14.3 bis : la session du Studio est PARTAGÉE avec le client du superviseur du navigateur (même démarrage) : le proxy exige que la preuve du superviseur porte la même session que son propre bail.
+  const session = sharedSession ?? randomBytes(12).toString('hex'); // propre à CE démarrage du Studio : un Studio relancé a une autre session (le proxy s'arrête alors de façon persistante)
   const call = (path, body, timeoutMs = requestTimeoutMs) => request({ host, port, secret, path, body, timeoutMs });
   let gateFn = null, timer = null, running = false, busy = false, closed = false, seq = 0;
   let instanceId = null;               // identité vérifiée ET inscrite

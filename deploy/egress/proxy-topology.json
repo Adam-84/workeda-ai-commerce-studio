@@ -4,5 +4,6 @@
   "studioIp": "172.29.1.10",
   "proxyPort": 3128,
   "controlPort": 8443,
+  "attestPort": 9444,
   "dnsConfig": "/etc/archipel/egress.json"
 }

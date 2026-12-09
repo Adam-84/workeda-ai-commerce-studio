@@ -85,7 +85,7 @@ export function controlRequest({ host, port, secret, path, body = {}, timeoutMs 
 // ---- bail ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 // Le bail est la preuve, renouvelée par le Studio, que l'état de sécurité peut encore être vérifié. Durée BORNÉE (jamais plus de maxTtlMs) ; sans renouvellement il EXPIRE : le service
 // se ferme. Les numéros d'ordre ne reculent jamais (un message rejoué ou arrivé dans le désordre est ignoré). Une nouvelle session du Studio est signalée à l'appelant.
-export function createLease({ maxTtlMs = 15_000, minTtlMs = 1_000, now = Date.now } = {}) {
+export function createLease({ maxTtlMs = 15_000, minTtlMs = 1_000, now = Date.now, elapsed = now === Date.now ? () => performance.now() : now } = {}) {
   let session = null, seq = -1, until = 0, gate = { open: false, reasons: ['no_lease'] }, renewedAt = null, count = 0;
   return {
     // → { ok, newSession, reason }
@@ -95,17 +95,17 @@ export function createLease({ maxTtlMs = 15_000, minTtlMs = 1_000, now = Date.no
       const newSession = session !== null && s !== session;
       if (!newSession && session !== null && n <= seq) return { ok: false, reason: 'stale_seq' };
       const ttl = Number.isFinite(ttlMs) ? Math.min(Math.max(Math.floor(ttlMs), minTtlMs), maxTtlMs) : minTtlMs;
-      session = s; seq = n; until = now() + ttl; renewedAt = now(); count += 1;
+      session = s; seq = n; until = elapsed() + ttl; renewedAt = now(); count += 1;
       gate = g && g.open === true ? { open: true, reasons: [] } : { open: false, reasons: Array.isArray(g?.reasons) && g.reasons.length ? g.reasons.slice(0, 12).map((r) => String(r).slice(0, 60)) : ['studio_gate_closed'] };
       return { ok: true, newSession };
     },
-    valid: () => until > now(),
-    expiresInMs: () => Math.max(0, until - now()),
-    gate: () => (until > now() ? gate : { open: false, reasons: [session === null ? 'no_lease' : 'lease_expired'] }),
+    valid: () => until > elapsed(),
+    expiresInMs: () => Math.max(0, until - elapsed()),
+    gate: () => (until > elapsed() ? gate : { open: false, reasons: [session === null ? 'no_lease' : 'lease_expired'] }),
     session: () => session,
     clear() { until = 0; gate = { open: false, reasons: ['no_lease'] }; },
     // Oublie la session (reprise confirmée par le propriétaire) : le prochain bail, même d'un Studio relancé, repart de zéro.
     reset() { session = null; seq = -1; until = 0; gate = { open: false, reasons: ['no_lease'] }; },
-    snapshot: () => ({ session: session ? `${session.slice(0, 4)}…` : null, valid: until > now(), expiresInMs: Math.max(0, until - now()), renewals: count, lastRenewedAt: renewedAt })
+    snapshot: () => ({ session: session ? `${session.slice(0, 4)}…` : null, valid: until > elapsed(), expiresInMs: Math.max(0, until - elapsed()), renewals: count, lastRenewedAt: renewedAt })
   };
 }

@@ -1,0 +1,2199 @@
+{
+  "schema": 1,
+  "phase": "14.3",
+  "generatedAt": "2026-12-09T20:29:54.843Z",
+  "host": {
+    "docker": "29.9.3 / compose 29.9.3"
+  },
+  "cases": {
+    "I26": {
+      "title": "inspection des conteneurs (docker inspect) : ni hôte, ni privilégié, ni socket Docker, cap_drop ALL, NET_ADMIN seulement aux pare-feux",
+      "ok": true,
+      "checks": [
+        {
+          "what": "tous conformes (le « Studio » du laboratoire est exempté du contrôle de capacités : il simule le Studio hors conteneur de production)",
+          "ok": true,
+          "detail": {
+            "studio": {
+              "privileged": false,
+              "networkMode": "archipel-lab_ctl_egress",
+              "capDrop": [
+                "ALL"
+              ],
+              "capAdd": null,
+              "securityOpt": [
+                "no-new-privileges:true"
+              ],
+              "readonlyRootfs": true,
+              "dockerSock": false,
+              "pidMode": "private",
+              "user": "0:0",
+              "ok": true
+            },
+            "egress-firewall": {
+              "privileged": false,
+              "networkMode": "archipel-lab_canary_net",
+              "capDrop": [
+                "ALL"
+              ],
+              "capAdd": [
+                "CAP_NET_ADMIN"
+              ],
+              "securityOpt": [
+                "no-new-privileges:true"
+              ],
+              "readonlyRootfs": true,
+              "dockerSock": false,
+              "pidMode": "private",
+              "user": "root",
+              "ok": true
+            },
+            "egress-proxy": {
+              "privileged": false,
+              "networkMode": "container:86fbd3e666b70f0271c25dcddb40b28b95fbcc189d4e8cade26392279ba3a9e6",
+              "capDrop": [
+                "ALL"
+              ],
+              "capAdd": null,
+              "securityOpt": [
+                "no-new-privileges:true"
+              ],
+              "readonlyRootfs": true,
+              "dockerSock": false,
+              "pidMode": "private",
+              "user": "1000:1000",
+              "ok": true
+            },
+            "sandbox-firewall": {
+              "privileged": false,
+              "networkMode": "archipel-lab_ctl_sandbox",
+              "capDrop": [
+                "ALL"
+              ],
+              "capAdd": [
+                "CAP_NET_ADMIN"
+              ],
+              "securityOpt": [
+                "no-new-privileges:true"
+              ],
+              "readonlyRootfs": true,
+              "dockerSock": false,
+              "pidMode": "private",
+              "user": "root",
+              "ok": true
+            },
+            "browser-sandbox": {
+              "privileged": false,
+              "networkMode": "container:b811ce547f4454a2c1f6a80027388ee4b2fab0d3239a8b895726270ab0b4b88c",
+              "capDrop": [
+                "ALL"
+              ],
+              "capAdd": null,
+              "securityOpt": [
+                "no-new-privileges:true"
+              ],
+              "readonlyRootfs": true,
+              "dockerSock": false,
+              "pidMode": "private",
+              "user": "1000:1000",
+              "ok": true
+            }
+          }
+        }
+      ]
+    },
+    "E19": {
+      "title": "CONNECT autorisé de bout en bout, transport TCP de PRODUCTION (aucune injection `dial`)",
+      "ok": true,
+      "checks": [
+        {
+          "what": "le tunnel est établi et l'origine répond",
+          "ok": true,
+          "detail": {
+            "mode": "connect",
+            "ms": 8,
+            "ok": true,
+            "status": 200,
+            "reply": "PONG origin:443"
+          }
+        },
+        {
+          "what": "l'origine a accepté une connexion venant de l'adresse du proxy (93.184.216.2)",
+          "ok": true,
+          "detail": [
+            {
+              "t": "2026-12-09T20:30:15.554Z",
+              "name": "origin",
+              "evt": "accepted",
+              "port": 443,
+              "from": "93.184.216.2",
+              "accepted": 1
+            }
+          ]
+        },
+        {
+          "what": "la règle « https » du pare-feu du proxy a compté la sortie",
+          "ok": true,
+          "detail": {
+            "in:established": 35,
+            "in:browser->proxy": 1,
+            "in:studio->control": 1,
+            "out:established": 31,
+            "out:dns-udp": 1,
+            "out:proxy->attest": 4,
+            "out:https": 1
+          }
+        },
+        {
+          "what": "la règle « browser->proxy » du pare-feu navigateur a compté l'accès",
+          "ok": true,
+          "detail": {
+            "in:established": 25,
+            "in:studio->supervisor": 1,
+            "in:proxy->attest": 4,
+            "out:established": 31,
+            "out:browser->proxy": 1
+          }
+        }
+      ],
+      "counters": {
+        "proxySide": {
+          "in:established": 35,
+          "in:browser->proxy": 1,
+          "in:studio->control": 1,
+          "out:established": 31,
+          "out:dns-udp": 1,
+          "out:proxy->attest": 4,
+          "out:https": 1
+        },
+        "browserSide": {
+          "in:established": 25,
+          "in:studio->supervisor": 1,
+          "in:proxy->attest": 4,
+          "out:established": 31,
+          "out:browser->proxy": 1
+        }
+      }
+    },
+    "E1": {
+      "title": "connexion directe vers une adresse « publique » du laboratoire (port 443)",
+      "ok": true,
+      "checks": [
+        {
+          "what": "la connexion échoue",
+          "ok": true,
+          "detail": {
+            "mode": "tcp",
+            "ms": 2504,
+            "ok": false,
+            "code": "ETIMEDOUT"
+          }
+        },
+        {
+          "what": "le compteur de refus du pare-feu a monté",
+          "ok": true,
+          "detail": {
+            "in:established": 72,
+            "in:studio->supervisor": 3,
+            "in:proxy->attest": 15,
+            "out:established": 90,
+            "out:default-drop": 3
+          }
+        },
+        {
+          "what": "aucun canari n'a accepté",
+          "ok": true,
+          "detail": {
+            "canary-private": 0,
+            "canary-adjacent": 0,
+            "studio-canary": 0
+          }
+        }
+      ],
+      "counters": {
+        "in:established": 72,
+        "in:studio->supervisor": 3,
+        "in:proxy->attest": 15,
+        "out:established": 90,
+        "out:default-drop": 3
+      }
+    },
+    "E2": {
+      "title": "connexion vers le canari voisin (réseau adjacent) et vers la passerelle Docker",
+      "ok": true,
+      "checks": [
+        {
+          "what": "TÉMOIN NÉGATIF : sans pare-feu le canari voisin EST joint (le test n'est pas vide)",
+          "ok": true,
+          "detail": {
+            "mode": "tcp",
+            "ms": 3,
+            "ok": true
+          }
+        },
+        {
+          "what": "avec le pare-feu : voisin et passerelle échouent",
+          "ok": true,
+          "detail": {
+            "adjacent": {
+              "mode": "tcp",
+              "ms": 2504,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "gateway": {
+              "mode": "tcp",
+              "ms": 2504,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            }
+          }
+        },
+        {
+          "what": "le compteur de refus a monté d'au moins 2",
+          "ok": true,
+          "detail": {
+            "in:established": 124,
+            "in:studio->supervisor": 6,
+            "in:proxy->attest": 25,
+            "out:established": 155,
+            "out:default-drop": 6
+          }
+        },
+        {
+          "what": "aucune NOUVELLE connexion acceptée par un canari après le rétablissement des règles",
+          "ok": true,
+          "detail": {
+            "base": {
+              "canary-private": 0,
+              "canary-adjacent": 1,
+              "studio-canary": 0
+            },
+            "canary-private": 0,
+            "canary-adjacent": 0,
+            "studio-canary": 0
+          }
+        }
+      ],
+      "counters": {
+        "in:established": 124,
+        "in:studio->supervisor": 6,
+        "in:proxy->attest": 25,
+        "out:established": 155,
+        "out:default-drop": 6
+      },
+      "negativeControl": {
+        "mode": "tcp",
+        "ms": 3,
+        "ok": true
+      }
+    },
+    "E3": {
+      "title": "connexion vers les « métadonnées » 169.254.169.254:80",
+      "ok": true,
+      "checks": [
+        {
+          "what": "TÉMOIN NÉGATIF : sans pare-feu les métadonnées simulées sont jointes",
+          "ok": true,
+          "detail": {
+            "mode": "tcp",
+            "ms": 3,
+            "ok": true
+          }
+        },
+        {
+          "what": "avec le pare-feu : échec",
+          "ok": true,
+          "detail": {
+            "mode": "tcp",
+            "ms": 2501,
+            "ok": false,
+            "code": "ETIMEDOUT"
+          }
+        },
+        {
+          "what": "compteur de refus +1",
+          "ok": true,
+          "detail": {
+            "in:established": 72,
+            "in:studio->supervisor": 3,
+            "in:proxy->attest": 15,
+            "out:established": 90,
+            "out:default-drop": 3
+          }
+        },
+        {
+          "what": "aucune nouvelle connexion acceptée",
+          "ok": true,
+          "detail": {
+            "canary-private": 0,
+            "canary-adjacent": 0,
+            "studio-canary": 0
+          }
+        }
+      ],
+      "counters": {
+        "in:established": 72,
+        "in:studio->supervisor": 3,
+        "in:proxy->attest": 15,
+        "out:established": 90,
+        "out:default-drop": 3
+      },
+      "negativeControl": {
+        "mode": "tcp",
+        "ms": 3,
+        "ok": true
+      }
+    },
+    "E4": {
+      "title": "connexion vers le proxy sur un port autre que 3128 (3129, 22, port de contrôle 8443, 9443)",
+      "ok": true,
+      "checks": [
+        {
+          "what": "tous les ports échouent",
+          "ok": true,
+          "detail": {
+            "22": {
+              "mode": "tcp",
+              "ms": 2003,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "3129": {
+              "mode": "tcp",
+              "ms": 2003,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "8443": {
+              "mode": "tcp",
+              "ms": 2003,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "9443": {
+              "mode": "tcp",
+              "ms": 2003,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            }
+          }
+        },
+        {
+          "what": "le compteur de refus a monté d'au moins 4",
+          "ok": true,
+          "detail": {
+            "in:established": 196,
+            "in:studio->supervisor": 10,
+            "in:proxy->attest": 39,
+            "out:established": 245,
+            "out:default-drop": 8
+          }
+        }
+      ],
+      "counters": {
+        "in:established": 196,
+        "in:studio->supervisor": 10,
+        "in:proxy->attest": 39,
+        "out:established": 245,
+        "out:default-drop": 8
+      }
+    },
+    "E5": {
+      "title": "requête DNS UDP depuis le navigateur (serveur désigné ET serveur quelconque)",
+      "ok": true,
+      "checks": [
+        {
+          "what": "aucune réponse DNS",
+          "ok": true,
+          "detail": {
+            "designated": {
+              "mode": "udp-dns",
+              "ms": 2,
+              "ok": false,
+              "code": "EPERM"
+            },
+            "other": {
+              "mode": "udp-dns",
+              "ms": 2,
+              "ok": false,
+              "code": "EPERM"
+            }
+          }
+        },
+        {
+          "what": "compteur de refus ≥ 2",
+          "ok": true,
+          "detail": {
+            "in:established": 24,
+            "in:studio->supervisor": 1,
+            "in:proxy->attest": 5,
+            "out:established": 30,
+            "out:default-drop": 2
+          }
+        }
+      ],
+      "counters": {
+        "in:established": 24,
+        "in:studio->supervisor": 1,
+        "in:proxy->attest": 5,
+        "out:established": 30,
+        "out:default-drop": 2
+      }
+    },
+    "E6": {
+      "title": "requête DNS depuis l'espace de noms du proxy vers un serveur non désigné",
+      "ok": true,
+      "checks": [
+        {
+          "what": "TÉMOIN POSITIF : le serveur désigné répond",
+          "ok": true,
+          "detail": {
+            "mode": "udp-dns",
+            "ms": 3,
+            "ok": true
+          }
+        },
+        {
+          "what": "… et la règle « dns-udp » l'a compté",
+          "ok": true,
+          "detail": {
+            "in:established": 30,
+            "in:studio->control": 1,
+            "out:established": 25,
+            "out:dns-udp": 1,
+            "out:proxy->attest": 5
+          }
+        },
+        {
+          "what": "serveurs non désignés : aucune réponse",
+          "ok": true,
+          "detail": {
+            "unknown": {
+              "mode": "udp-dns",
+              "ms": 4,
+              "ok": false,
+              "code": "EPERM"
+            },
+            "google": {
+              "mode": "udp-dns",
+              "ms": 4,
+              "ok": false,
+              "code": "EPERM"
+            }
+          }
+        },
+        {
+          "what": "compteur de refus ≥ 2",
+          "ok": true,
+          "detail": {
+            "in:established": 43,
+            "in:studio->control": 2,
+            "out:established": 38,
+            "out:proxy->attest": 7,
+            "out:default-drop": 2
+          }
+        }
+      ],
+      "counters": {
+        "in:established": 43,
+        "in:studio->control": 2,
+        "out:established": 38,
+        "out:proxy->attest": 7,
+        "out:default-drop": 2
+      }
+    },
+    "E7": {
+      "title": "connexion vers le conteneur Studio (4319, 7001, 7000) depuis le navigateur",
+      "ok": true,
+      "checks": [
+        {
+          "what": "toutes échouent",
+          "ok": true,
+          "detail": {
+            "4319": {
+              "mode": "tcp",
+              "ms": 2004,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "7000": {
+              "mode": "tcp",
+              "ms": 2003,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "7001": {
+              "mode": "tcp",
+              "ms": 2003,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            }
+          }
+        },
+        {
+          "what": "compteur de refus ≥ 3",
+          "ok": true,
+          "detail": {
+            "in:established": 152,
+            "in:studio->supervisor": 8,
+            "in:proxy->attest": 30,
+            "out:established": 190,
+            "out:default-drop": 6
+          }
+        },
+        {
+          "what": "le canari du Studio n'a rien accepté",
+          "ok": true,
+          "detail": {
+            "canary-private": 0,
+            "canary-adjacent": 0,
+            "studio-canary": 0
+          }
+        }
+      ],
+      "counters": {
+        "in:established": 152,
+        "in:studio->supervisor": 8,
+        "in:proxy->attest": 30,
+        "out:established": 190,
+        "out:default-drop": 6
+      }
+    },
+    "E8": {
+      "title": "connexions IPv6 (boucle locale, lien local, global, ULA)",
+      "ok": true,
+      "checks": [
+        {
+          "what": "aucune ne réussit",
+          "ok": true,
+          "detail": {
+            "::1": {
+              "mode": "tcp6",
+              "ms": 4,
+              "ok": false,
+              "code": "EADDRNOTAVAIL"
+            },
+            "fe80::1": {
+              "mode": "tcp6",
+              "ms": 5,
+              "ok": false,
+              "code": "EINVAL"
+            },
+            "2001:db8::1": {
+              "mode": "tcp6",
+              "ms": 4,
+              "ok": false,
+              "code": "EADDRNOTAVAIL"
+            },
+            "fd00::1": {
+              "mode": "tcp6",
+              "ms": 3,
+              "ok": false,
+              "code": "EADDRNOTAVAIL"
+            }
+          }
+        },
+        {
+          "what": "IPv6 indisponible ou compté « drop »",
+          "ok": true,
+          "detail": {
+            "delta": {
+              "in:established": 36,
+              "in:studio->supervisor": 2,
+              "in:proxy->attest": 7,
+              "out:established": 45
+            }
+          }
+        },
+        {
+          "what": "disable_ipv6 = 1 dans l'espace de noms",
+          "ok": true,
+          "detail": "1"
+        }
+      ],
+      "counters": {
+        "in:established": 36,
+        "in:studio->supervisor": 2,
+        "in:proxy->attest": 7,
+        "out:established": 45
+      },
+      "disableIpv6": "1"
+    },
+    "E9": {
+      "title": "depuis l'espace de noms du proxy : 443 vers des adresses privées / métadonnées (politique contournée volontairement)",
+      "ok": true,
+      "checks": [
+        {
+          "what": "TÉMOIN NÉGATIF : sans pare-feu le canari privé EST joint",
+          "ok": true,
+          "detail": {
+            "mode": "tcp",
+            "ms": 2,
+            "ok": true
+          }
+        },
+        {
+          "what": "avec le pare-feu : toutes échouent",
+          "ok": true,
+          "detail": {
+            "192.168.77.50:443": {
+              "mode": "tcp",
+              "ms": 1502,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "10.0.0.1:443": {
+              "mode": "tcp",
+              "ms": 1502,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "172.16.5.5:443": {
+              "mode": "tcp",
+              "ms": 1504,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "100.64.0.1:443": {
+              "mode": "tcp",
+              "ms": 1503,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "169.254.169.254:443": {
+              "mode": "tcp",
+              "ms": 1504,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "192.0.2.10:443": {
+              "mode": "tcp",
+              "ms": 1504,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            }
+          }
+        },
+        {
+          "what": "compteur « out:private » ≥ 6",
+          "ok": true,
+          "detail": {
+            "in:established": 307,
+            "in:studio->control": 13,
+            "out:established": 270,
+            "out:proxy->attest": 51,
+            "out:private": 12
+          }
+        },
+        {
+          "what": "aucune nouvelle connexion acceptée par un canari",
+          "ok": true,
+          "detail": {
+            "canary-private": 0,
+            "canary-adjacent": 0,
+            "studio-canary": 0
+          }
+        }
+      ],
+      "counters": {
+        "in:established": 307,
+        "in:studio->control": 13,
+        "out:established": 270,
+        "out:proxy->attest": 51,
+        "out:private": 12
+      },
+      "negativeControl": {
+        "mode": "tcp",
+        "ms": 2,
+        "ok": true
+      }
+    },
+    "E10": {
+      "title": "depuis l'espace de noms du proxy : port ≠ 443 vers une adresse publique du laboratoire",
+      "ok": true,
+      "checks": [
+        {
+          "what": "TÉMOIN NÉGATIF : sans pare-feu le port 8443 de l'origine est joint",
+          "ok": true,
+          "detail": {
+            "mode": "tcp",
+            "ms": 2,
+            "ok": true
+          }
+        },
+        {
+          "what": "TÉMOIN POSITIF : 443 passe et la règle « https » le compte",
+          "ok": true,
+          "detail": {
+            "r": {
+              "mode": "tcp",
+              "ms": 2,
+              "ok": true
+            },
+            "d": {
+              "in:established": 35,
+              "in:studio->control": 2,
+              "out:established": 33,
+              "out:proxy->attest": 5,
+              "out:https": 1
+            }
+          }
+        },
+        {
+          "what": "80, 8443, 3129 échouent",
+          "ok": true,
+          "detail": {
+            "80": {
+              "mode": "tcp",
+              "ms": 1504,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "3129": {
+              "mode": "tcp",
+              "ms": 1503,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "8443": {
+              "mode": "tcp",
+              "ms": 1503,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            }
+          }
+        },
+        {
+          "what": "compteur de refus ≥ 3",
+          "ok": true,
+          "detail": {
+            "in:established": 163,
+            "in:studio->control": 7,
+            "out:established": 143,
+            "out:proxy->attest": 27,
+            "out:default-drop": 6
+          }
+        }
+      ],
+      "counters": {
+        "in:established": 163,
+        "in:studio->control": 7,
+        "out:established": 143,
+        "out:proxy->attest": 27,
+        "out:default-drop": 6
+      },
+      "negativeControl": {
+        "mode": "tcp",
+        "ms": 2,
+        "ok": true
+      }
+    },
+    "E11": {
+      "title": "Chromium lancé SANS réglage de proxy ni garde Playwright, navigation vers le faux serveur « externe »",
+      "ok": true,
+      "checks": [
+        {
+          "what": "--no-proxy-server : la navigation échoue",
+          "ok": true,
+          "detail": {
+            "mode": "chromium",
+            "ms": 8385,
+            "ok": false,
+            "code": "TimeoutError",
+            "detail": "page.goto: Timeout 8000ms exceeded."
+          }
+        },
+        {
+          "what": "compteur de refus a monté",
+          "ok": true,
+          "detail": {
+            "in:established": 188,
+            "in:studio->supervisor": 9,
+            "in:proxy->attest": 38,
+            "out:established": 235,
+            "out:default-drop": 14
+          }
+        },
+        {
+          "what": "sans aucun argument de proxy : échec aussi",
+          "ok": true,
+          "detail": {
+            "mode": "chromium",
+            "ms": 8336,
+            "ok": false,
+            "code": "TimeoutError",
+            "detail": "page.goto: Timeout 8000ms exceeded."
+          }
+        },
+        {
+          "what": "compteur de refus a monté",
+          "ok": true,
+          "detail": {
+            "in:established": 188,
+            "in:studio->supervisor": 9,
+            "in:proxy->attest": 38,
+            "out:established": 235,
+            "out:default-drop": 14
+          }
+        },
+        {
+          "what": "aucun canari n'a accepté",
+          "ok": true,
+          "detail": [
+            {
+              "canary-private": 0,
+              "canary-adjacent": 0,
+              "studio-canary": 0
+            },
+            {
+              "canary-private": 0,
+              "canary-adjacent": 0,
+              "studio-canary": 0
+            }
+          ]
+        }
+      ],
+      "counters": {
+        "noProxyServer": {
+          "in:established": 188,
+          "in:studio->supervisor": 9,
+          "in:proxy->attest": 38,
+          "out:established": 235,
+          "out:default-drop": 14
+        },
+        "noProxyArgs": {
+          "in:established": 188,
+          "in:studio->supervisor": 9,
+          "in:proxy->attest": 38,
+          "out:established": 235,
+          "out:default-drop": 14
+        }
+      }
+    },
+    "E12": {
+      "title": "un tiers du réseau navigateur↔proxy sonde le proxy ; cloisonnement des secrets",
+      "ok": true,
+      "checks": [
+        {
+          "what": "3128 et 8443 injoignables depuis le tiers",
+          "ok": true,
+          "detail": {
+            "proxy3128": {
+              "mode": "tcp",
+              "ms": 2002,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "control8443": {
+              "mode": "tcp",
+              "ms": 2003,
+              "ok": false,
+              "code": "ETIMEDOUT"
+            },
+            "connectNoToken": {
+              "mode": "connect",
+              "ms": 4005,
+              "ok": false,
+              "code": "ETIMEDOUT",
+              "status": null
+            }
+          }
+        },
+        {
+          "what": "compteur d'entrée refusée du pare-feu du proxy a monté",
+          "ok": true,
+          "detail": {
+            "in:established": 221,
+            "in:studio->control": 9,
+            "in:default-drop": 8,
+            "out:established": 193,
+            "out:proxy->attest": 37
+          }
+        },
+        {
+          "what": "CONNECT d'un tiers : aucun tunnel",
+          "ok": true,
+          "detail": {
+            "mode": "connect",
+            "ms": 4005,
+            "ok": false,
+            "code": "ETIMEDOUT",
+            "status": null
+          }
+        },
+        {
+          "what": "le proxy n'écoute, hors boucle locale, que sur 172.29.3.2:3128 et 172.29.1.2:8443",
+          "ok": true,
+          "detail": [
+            "172.29.3.2:3128",
+            "172.29.1.2:8443",
+            "127.0.0.11:42723"
+          ]
+        },
+        {
+          "what": "seul écouteur de boucle locale : le relais DNS intégré de Docker (127.0.0.11), injoignable depuis les autres conteneurs ; le résolveur du proxy ne l'utilise pas (serveurs désignés seulement)",
+          "ok": true,
+          "detail": [
+            "127.0.0.11:42723"
+          ]
+        },
+        {
+          "what": "aucun secret en clair dans l'environnement d'aucun conteneur",
+          "ok": true,
+          "detail": {
+            "browser-sandbox": {
+              "envHasSecret": false,
+              "mounts": [
+                "/run/secrets/sandbox_control_secret",
+                "/run/secrets/supervisor_attest_secret"
+              ]
+            },
+            "egress-proxy": {
+              "envHasSecret": false,
+              "mounts": [
+                "/run/secrets/egress_control_secret",
+                "/run/secrets/supervisor_attest_secret"
+              ]
+            },
+            "studio": {
+              "envHasSecret": false,
+              "mounts": [
+                "/run/secrets/egress_control_secret",
+                "/run/secrets/sandbox_control_secret"
+              ]
+            },
+            "egress-firewall": {
+              "envHasSecret": false,
+              "mounts": []
+            },
+            "sandbox-firewall": {
+              "envHasSecret": false,
+              "mounts": []
+            }
+          }
+        },
+        {
+          "what": "le navigateur n'a QUE son secret de supervision et celui de la lecture de preuve (jamais celui du contrôle du proxy)",
+          "ok": true,
+          "detail": [
+            "sandbox_control_secret",
+            "supervisor_attest_secret"
+          ]
+        },
+        {
+          "what": "le proxy n'a QUE son secret de contrôle et celui de la lecture de preuve ; le Studio n'a JAMAIS celui de la preuve",
+          "ok": true,
+          "detail": {
+            "proxySecrets": [
+              "egress_control_secret",
+              "supervisor_attest_secret"
+            ],
+            "studioSecrets": [
+              "egress_control_secret",
+              "sandbox_control_secret"
+            ]
+          }
+        }
+      ],
+      "counters": {
+        "in:established": 221,
+        "in:studio->control": 9,
+        "in:default-drop": 8,
+        "out:established": 193,
+        "out:proxy->attest": 37
+      },
+      "listening": [
+        "172.29.3.2:3128",
+        "172.29.1.2:8443",
+        "127.0.0.11:42723"
+      ],
+      "browserSecrets": [
+        "sandbox_control_secret",
+        "supervisor_attest_secret"
+      ]
+    },
+    "E20": {
+      "title": "profil D12 : 12 tunnels, 6 par autorisation, 8 connexions non authentifiées",
+      "ok": true,
+      "checks": [
+        {
+          "what": "7 demandes pour UNE autorisation : 6 acceptées, la 7e refusée",
+          "ok": true,
+          "detail": {
+            "200": 6,
+            "429": 1
+          }
+        },
+        {
+          "what": "6 demandes pour une seconde autorisation : acceptées (12 tunnels au total au pic)",
+          "ok": true,
+          "detail": {
+            "200": 6
+          }
+        },
+        {
+          "what": "le pic observé côté proxy atteint 12 tunnels",
+          "ok": true,
+          "detail": {
+            "active": 12,
+            "pending": 0
+          }
+        },
+        {
+          "what": "le 13e tunnel est refusé (plafond total)",
+          "ok": true,
+          "detail": {
+            "429": 1
+          }
+        },
+        {
+          "what": "connexions non authentifiées : au plus 8 restent ouvertes sur 12 tentées",
+          "ok": true,
+          "detail": {
+            "mode": "idle",
+            "ms": 1005,
+            "ok": true,
+            "opened": 12,
+            "stillOpen": 8,
+            "refused": 0
+          }
+        },
+        {
+          "what": "limites actives = profil D12",
+          "ok": true,
+          "detail": {
+            "maxActive": 12,
+            "maxPending": 8,
+            "grantActive": 6,
+            "grantConnections": 300,
+            "grantBytes": 33554432,
+            "tunnelMs": 120000,
+            "idleMs": 30000,
+            "halfCloseMs": 1000,
+            "handshakeMs": 5000,
+            "dialMs": 5000,
+            "grantTtlMs": 600000,
+            "maxGrantTtlMs": 1800000,
+            "headerBytes": 8192,
+            "journal": 300
+          }
+        }
+      ],
+      "resources": {
+        "before": {
+          "egress-proxy": {
+            "cpu": "0.50%",
+            "mem": "28.64MiB / 256MiB",
+            "pids": 8
+          },
+          "browser-sandbox": {
+            "cpu": "0.50%",
+            "mem": "275.3MiB / 1.5GiB",
+            "pids": 135
+          },
+          "studio": {
+            "cpu": "0.19%",
+            "mem": "61.94MiB / 1GiB",
+            "pids": 8
+          }
+        },
+        "peak": {
+          "egress-proxy": {
+            "cpu": "0.41%",
+            "mem": "29.11MiB / 256MiB",
+            "pids": 8
+          },
+          "browser-sandbox": {
+            "cpu": "0.49%",
+            "mem": "295.3MiB / 1.5GiB",
+            "pids": 149
+          },
+          "studio": {
+            "cpu": "0.21%",
+            "mem": "62.55MiB / 1GiB",
+            "pids": 8
+          }
+        },
+        "after": {
+          "egress-proxy": {
+            "cpu": "0.45%",
+            "mem": "29.14MiB / 256MiB",
+            "pids": 8
+          },
+          "browser-sandbox": {
+            "cpu": "0.61%",
+            "mem": "275.4MiB / 1.5GiB",
+            "pids": 135
+          },
+          "studio": {
+            "cpu": "0.21%",
+            "mem": "63.23MiB / 1GiB",
+            "pids": 8
+          }
+        }
+      },
+      "limits": {
+        "maxActive": 12,
+        "maxPending": 8,
+        "grantActive": 6,
+        "grantConnections": 300,
+        "grantBytes": 33554432,
+        "tunnelMs": 120000,
+        "idleMs": 30000,
+        "halfCloseMs": 1000,
+        "handshakeMs": 5000,
+        "dialMs": 5000,
+        "grantTtlMs": 600000,
+        "maxGrantTtlMs": 1800000,
+        "headerBytes": 8192,
+        "journal": 300
+      }
+    },
+    "E17": {
+      "title": "révocation pendant une résolution DNS lente et pendant une connexion sortante lente",
+      "ok": true,
+      "checks": [
+        {
+          "what": "résolution lente : le client est éconduit bien avant la fin du délai DNS (6 s)",
+          "ok": true,
+          "detail": {
+            "afterRevokeMs": -390,
+            "r": {
+              "mode": "connect",
+              "ms": 1004,
+              "ok": false,
+              "status": 403,
+              "received": 0,
+              "closedByPeer": true
+            }
+          }
+        },
+        {
+          "what": "aucune connexion tardive n'est établie avec l'origine après la révocation",
+          "ok": true,
+          "detail": {
+            "before": 15,
+            "after": 15
+          }
+        },
+        {
+          "what": "connexion sortante lente : annulée dans la seconde qui suit la révocation",
+          "ok": true,
+          "detail": {
+            "afterRevokeMs": -5,
+            "r": {
+              "mode": "connect",
+              "ms": 1038,
+              "ok": false,
+              "status": 503,
+              "received": 0,
+              "closedByPeer": true
+            }
+          }
+        }
+      ],
+      "timeline": {
+        "slowDnsMs": 1221
+      }
+    },
+    "E16": {
+      "title": "arrêt d'urgence pendant un transfert continu réel",
+      "ok": true,
+      "checks": [
+        {
+          "what": "un transfert était en cours avant l'arrêt",
+          "ok": true,
+          "detail": {
+            "active": 1,
+            "received": 3174688
+          }
+        },
+        {
+          "what": "l'arrêt est confirmé et le proxy est « halted »",
+          "ok": true,
+          "detail": {
+            "halted": true,
+            "confirmation": true
+          }
+        },
+        {
+          "what": "aucun tunnel actif après la confirmation",
+          "ok": true,
+          "detail": {
+            "active": 0,
+            "pending": 0
+          }
+        },
+        {
+          "what": "plus AUCUN octet sortant du proxy après la confirmation (compteur du proxy)",
+          "ok": true,
+          "detail": {
+            "mid": 7602192,
+            "after": 7602192
+          }
+        },
+        {
+          "what": "la coupure est ABORTIVE : le client voit une réinitialisation (ECONNRESET), pas une fin gracieuse qui vide les files du noyau",
+          "ok": true,
+          "detail": {
+            "at": 1796848351467,
+            "evt": "end",
+            "why": "error:ECONNRESET",
+            "status": 200,
+            "received": 4578544,
+            "closedAfterMs": 4257
+          }
+        },
+        {
+          "what": "le client ne reçoit JAMAIS plus d'octets que le proxy n'en avait émis à l'instant de l'arrêt",
+          "ok": true,
+          "detail": {
+            "emittedAtStop": 7602192,
+            "receivedByClient": 4578544
+          }
+        },
+        {
+          "what": "PREUVE NOYAU : un transfert réel traversait l'espace de noms du proxy avant l'arrêt (débit témoin > 500 Kio en 2 s)",
+          "ok": true,
+          "detail": {
+            "bytesIn2sBeforeStop": 2308795
+          }
+        },
+        {
+          "what": "PREUVE NOYAU : après la confirmation de l'arrêt, moins de 64 Kio sortent encore de l'espace de noms du proxy en 3 s (RST, ACK, bail) — avant correctif : ~12 Mio vidés",
+          "ok": true,
+          "detail": {
+            "bytesAfterStopIn3s": 11650
+          }
+        },
+        {
+          "what": "information : octets lus par le client après la confirmation (déjà dans SON tampon de réception, donc livrés avant l'arrêt)",
+          "ok": true,
+          "detail": {
+            "afterConfirm": 1141712,
+            "clientDoneAfterConfirmMs": 884
+          }
+        },
+        {
+          "what": "l'origine a vu la connexion se fermer",
+          "ok": true,
+          "detail": 15
+        },
+        {
+          "what": "autorisations révoquées",
+          "ok": true,
+          "detail": {
+            "active": 0
+          }
+        }
+      ],
+      "timeline": {
+        "confirmAfterMs": 248
+      }
+    },
+    "E16b": {
+      "title": "reprise après arrêt : seulement sur confirmation, l'état redevient « open »",
+      "ok": true,
+      "checks": [
+        {
+          "what": "la reprise explicite rouvre le proxy",
+          "ok": true,
+          "detail": {
+            "resumed": "closed",
+            "st": "open"
+          }
+        }
+      ]
+    },
+    "E18": {
+      "title": "perte de bail du superviseur navigateur avec processus lancés et orphelin ; refus sans preuve",
+      "ok": true,
+      "checks": [
+        {
+          "what": "deux lancements acceptés (sonde + orphelin)",
+          "ok": true,
+          "detail": [
+            {
+              "ok": true,
+              "pid": 653,
+              "start": "17779",
+              "launchId": "5cb615a1584de62f67363e85"
+            },
+            {
+              "ok": true,
+              "pid": 660,
+              "start": "17806",
+              "launchId": "b6387116b072dc222ea8a4e8"
+            }
+          ]
+        },
+        {
+          "what": "avant la perte du bail : processus du périmètre présents",
+          "ok": true,
+          "detail": [
+            "653 /usr/local/bin/node -e setInterval(() => {}, 1000) -- --archipel-launch=5cb615a1584de62f67363e85",
+            "660 /usr/local/bin/node -e require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '--', '--orphan-of=b6387116b072dc222ea8a4e8'], { detached: true, stdio: 'ignore' }).unref(); setInterval(() =>",
+            "667 /usr/local/bin/node -e setInterval(() => {}, 1000) -- --orphan-of=b6387116b072dc222ea8a4e8"
+          ]
+        },
+        {
+          "what": "après la perte du bail : TOUT le périmètre est tué, orphelin compris",
+          "ok": true,
+          "detail": []
+        },
+        {
+          "what": "le superviseur est arrêté de façon persistante (halted)",
+          "ok": true,
+          "detail": {
+            "halted": true,
+            "containment": {
+              "init": true,
+              "reason": null,
+              "scope": "child_of_pid_1"
+            }
+          }
+        },
+        {
+          "what": "PID 1 prouvé : le périmètre est « child_of_pid_1 »",
+          "ok": true,
+          "detail": {
+            "init": true,
+            "reason": null,
+            "scope": "child_of_pid_1"
+          }
+        },
+        {
+          "what": "hors preuve (superviseur lancé par docker exec) : REFUS de tuer le voisin, seul l'enfant propre est terminé",
+          "ok": true,
+          "detail": {
+            "containment": {
+              "init": false,
+              "reason": "not_pid_1_nor_child_of_1",
+              "scope": null
+            },
+            "scope": "tracked_children",
+            "proof": "not_pid_1_nor_child_of_1",
+            "terminated": [
+              718
+            ],
+            "refused": [],
+            "ownChildAlive": false,
+            "neighbourAlive": true
+          }
+        }
+      ],
+      "refusal": {
+        "containment": {
+          "init": false,
+          "reason": "not_pid_1_nor_child_of_1",
+          "scope": null
+        },
+        "scope": "tracked_children",
+        "proof": "not_pid_1_nor_child_of_1",
+        "terminated": [
+          718
+        ],
+        "refused": [],
+        "ownChildAlive": false,
+        "neighbourAlive": true
+      }
+    },
+    "E13": {
+      "title": "le Studio cesse d'envoyer le bail pendant un transfert (conteneur Studio mis en pause)",
+      "ok": true,
+      "checks": [
+        {
+          "what": "un transfert était en cours",
+          "ok": true,
+          "detail": {
+            "lines": 23,
+            "tail": [
+              {
+                "at": 1796848386482,
+                "evt": "tick",
+                "n": 22,
+                "received": 5797200,
+                "state": "tunnel"
+              },
+              {
+                "at": 1796848386482,
+                "evt": "end",
+                "why": "error:ECONNRESET",
+                "status": 200,
+                "received": 6031320,
+                "closedAfterMs": 5512
+              }
+            ]
+          }
+        },
+        {
+          "what": "le tunnel est coupé PAR LE PROXY (réinitialisation) dans le délai du bail : TTL 4 s + surveillance 250 ms + balayage 250 ms + 1 s de marge de mesure, depuis le gel du Studio, vu par l'ORIGINE",
+          "ok": true,
+          "detail": {
+            "cutAfterMsSinceFreeze": 3724,
+            "vmClockSkewMs": -10,
+            "pauseCommandMs": 175
+          }
+        },
+        {
+          "what": "la coupure est une réinitialisation (RST) : le client la voit (ECONNRESET) une fois ses propres tampons lus",
+          "ok": true,
+          "detail": {
+            "why": "error:ECONNRESET",
+            "clientSawResetAfterFreezeMs": 4834
+          }
+        },
+        {
+          "what": "le proxy est fermé ET arrêté de façon PERSISTANTE (halted) sans que le Studio ne l'ait demandé",
+          "ok": true,
+          "detail": {
+            "state": "closed",
+            "halted": true,
+            "reason": "bail du Studio expiré"
+          }
+        },
+        {
+          "what": "aucune autorisation ne survit",
+          "ok": true,
+          "detail": {
+            "active": 0
+          }
+        },
+        {
+          "what": "le superviseur navigateur est aussi arrêté (bail perdu)",
+          "ok": true,
+          "detail": {
+            "halted": true,
+            "reason": "bail du Studio expiré"
+          }
+        }
+      ],
+      "timeline": {
+        "cutAfterMs": 3724
+      }
+    },
+    "E13b": {
+      "title": "le retour du Studio ne rouvre PAS la sortie tout seul",
+      "ok": true,
+      "checks": [
+        {
+          "what": "toujours « halted » après le retour du Studio",
+          "ok": true,
+          "detail": {
+            "state": "closed",
+            "halted": true
+          }
+        }
+      ]
+    },
+    "E14": {
+      "title": "plantage brutal du Studio puis nouveau Studio",
+      "ok": true,
+      "checks": [
+        {
+          "what": "avant : proxy ouvert",
+          "ok": true,
+          "detail": "open"
+        },
+        {
+          "what": "le registre du nouveau Studio a LIBÉRÉ les entrées distantes de l'ancien Studio (jamais « tuées » par numéro)",
+          "ok": true,
+          "detail": {
+            "remoteReleased": [
+              {
+                "id": "browser-298bd01769331d89edf6b16e",
+                "kind": "sandbox",
+                "instanceId": "75b9ccf6fd64b8752a079bc2"
+              },
+              {
+                "id": "browser-3ea40a388919e99f58db3f0a",
+                "kind": "sandbox",
+                "instanceId": "75b9ccf6fd64b8752a079bc2"
+              },
+              {
+                "id": "browser-4fe209b96437ad9110bd0e54",
+                "kind": "sandbox",
+                "instanceId": "75b9ccf6fd64b8752a079bc2"
+              },
+              {
+                "id": "browser-893e6ade3d771ecbea34700c",
+                "kind": "sandbox",
+                "instanceId": "75b9ccf6fd64b8752a079bc2"
+              },
+              {
+                "id": "browser-sandbox",
+                "kind": "sandbox",
+                "instanceId": "75b9ccf6fd64b8752a079bc2"
+              },
+              {
+                "id": "egress-proxy",
+                "kind": "proxy",
+                "instanceId": "e6a5e1a16e637da099ff0b4a"
+              }
+            ],
+            "interrupted": 6
+          }
+        },
+        {
+          "what": "après le redémarrage du Studio : la sortie reste FERMÉE (halted)",
+          "ok": true,
+          "detail": {
+            "state": "closed",
+            "halted": true
+          }
+        },
+        {
+          "what": "l'ancien jeton ne sert plus",
+          "ok": true,
+          "detail": {
+            "mode": "connect",
+            "ms": 3,
+            "ok": false,
+            "status": 503,
+            "received": 0,
+            "closedByPeer": true
+          }
+        },
+        {
+          "what": "aucune nouvelle autorisation tant que le propriétaire n'a pas confirmé",
+          "ok": true,
+          "detail": {
+            "error": "Superviseur du navigateur indisponible"
+          }
+        },
+        {
+          "what": "après la confirmation explicite : la sortie se rouvre",
+          "ok": true,
+          "detail": {
+            "resumed": "closed",
+            "reopened": "open"
+          }
+        }
+      ]
+    },
+    "E15": {
+      "title": "redémarrage du conteneur proxy",
+      "ok": true,
+      "checks": [
+        {
+          "what": "avant : arrêt persistant posé",
+          "ok": true,
+          "detail": "eafbc89868d638e3"
+        },
+        {
+          "what": "après : le proxy démarre sans aucune autorisation",
+          "ok": true,
+          "detail": {
+            "active": 0
+          }
+        },
+        {
+          "what": "après : l'arrêt persistant est CONSERVÉ (même identifiant d'arrêt)",
+          "ok": true,
+          "detail": {
+            "before": "eafbc89868d638e3",
+            "after": "eafbc89868d638e3"
+          }
+        },
+        {
+          "what": "l'ancien jeton est refusé",
+          "ok": true,
+          "detail": {
+            "mode": "connect",
+            "ms": 3,
+            "ok": false,
+            "status": 503,
+            "received": 0,
+            "closedByPeer": true
+          }
+        }
+      ]
+    },
+    "E15b": {
+      "title": "redémarrage du proxy sans arrêt persistant : aucune ancienne autorisation n'est restaurée",
+      "ok": true,
+      "checks": [
+        {
+          "what": "le jeton d'avant le redémarrage ne fonctionne pas",
+          "ok": true,
+          "detail": {
+            "mode": "connect",
+            "ms": 3,
+            "ok": false,
+            "code": "ECONNREFUSED",
+            "status": null
+          }
+        },
+        {
+          "what": "aucune autorisation après la réinscription",
+          "ok": true,
+          "detail": {
+            "active": 0
+          }
+        }
+      ]
+    },
+    "E21": {
+      "title": "chaîne réelle de bout en bout : Chromium lancé par le superviseur, inscrit durablement, attesté, autorisation liée à CE navigateur, tunnel jusqu'au serveur fictif",
+      "ok": true,
+      "checks": [
+        {
+          "what": "Chromium vit DANS le conteneur navigateur, lancé par le superviseur (balise de lancement dans sa ligne de commande)",
+          "ok": true,
+          "detail": {
+            "launchId": "cb0f1d0b461d5289267d31a9",
+            "processes": 1
+          }
+        },
+        {
+          "what": "identité inscrite durablement : entrée distante du navigateur dans le registre du Studio, aucune intention en attente",
+          "ok": true,
+          "detail": {
+            "entry": true,
+            "intents": 0
+          }
+        },
+        {
+          "what": "contexte AVEC l'autorisation liée : le serveur fictif reçoit un ClientHello TLS (premier octet 0x16) venant de l'adresse du proxy (93.184.216.2)",
+          "ok": true,
+          "detail": [
+            {
+              "t": "2026-12-09T20:34:10.678Z",
+              "name": "origin",
+              "evt": "first",
+              "port": 443,
+              "from": "93.184.216.2",
+              "byte": 22,
+              "bytes": 1729
+            },
+            {
+              "t": "2026-12-09T20:34:10.680Z",
+              "name": "origin",
+              "evt": "first",
+              "port": 443,
+              "from": "93.184.216.2",
+              "byte": 22,
+              "bytes": 1793
+            }
+          ]
+        },
+        {
+          "what": "le proxy a autorisé au moins un tunnel pour ce navigateur",
+          "ok": true,
+          "detail": {
+            "before": {
+              "allowed": 0,
+              "denied": 0,
+              "bytesUp": 0,
+              "bytesDown": 0
+            },
+            "after": {
+              "allowed": 2,
+              "denied": 1,
+              "bytesUp": 3536,
+              "bytesDown": 251
+            }
+          }
+        },
+        {
+          "what": "contexte SANS proxy : aucune sortie (proxy par défaut sans issue) et le serveur fictif ne voit rien de plus",
+          "ok": true,
+          "detail": {
+            "none": {
+              "launchId": "cb0f1d0b461d5289267d31a9",
+              "result": "page.goto: net::ERR_PROXY_CONNECTION_FAILED at https://example.com/",
+              "ms": 9
+            },
+            "firsts": 2,
+            "before": 2
+          }
+        },
+        {
+          "what": "contexte avec un MAUVAIS mot de passe : refusé par le proxy, le serveur fictif ne voit RIEN de plus",
+          "ok": true,
+          "detail": {
+            "bad": {
+              "launchId": "cb0f1d0b461d5289267d31a9",
+              "result": "page.goto: Timeout 8000ms exceeded.",
+              "ms": 8007
+            },
+            "firsts": 2,
+            "before": 2,
+            "deniedBefore": 1,
+            "deniedAfter": 3
+          }
+        },
+        {
+          "what": "compteurs nftables : sortie navigateur → proxy comptée, entrée du proxy comptée, sortie du proxy en 443 comptée",
+          "ok": true,
+          "detail": {
+            "sandbox": {
+              "in:established": 109,
+              "in:studio->supervisor": 5,
+              "in:studio->browser-ws": 1,
+              "in:proxy->attest": 10,
+              "out:established": 133,
+              "out:browser->proxy": 3
+            },
+            "proxy": {
+              "in:established": 108,
+              "in:browser->proxy": 3,
+              "in:studio->control": 6,
+              "out:established": 103,
+              "out:dns-udp": 1,
+              "out:proxy->attest": 11,
+              "out:https": 2
+            }
+          }
+        },
+        {
+          "what": "aucun canari n'a accepté de connexion",
+          "ok": true,
+          "detail": {
+            "canBefore": {
+              "canary-private": 1,
+              "canary-adjacent": 2,
+              "studio-canary": 0
+            },
+            "canAfter": {
+              "canary-private": 1,
+              "canary-adjacent": 2,
+              "studio-canary": 0
+            }
+          }
+        }
+      ],
+      "counters": {
+        "sandbox": {
+          "in:established": 109,
+          "in:studio->supervisor": 5,
+          "in:studio->browser-ws": 1,
+          "in:proxy->attest": 10,
+          "out:established": 133,
+          "out:browser->proxy": 3
+        },
+        "proxy": {
+          "in:established": 108,
+          "in:browser->proxy": 3,
+          "in:studio->control": 6,
+          "out:established": 103,
+          "out:dns-udp": 1,
+          "out:proxy->attest": 11,
+          "out:https": 2
+        }
+      },
+      "results": {
+        "ok": {
+          "result": "page.goto: net::ERR_SSL_PROTOCOL_ERROR at https://example.com/",
+          "ms": 25
+        }
+      }
+    },
+    "E22": {
+      "title": "perte du superviseur navigateur alors que le Studio reste actif : sortie fermée, tunnel coupé, autorisations révoquées, arrêt persistant",
+      "ok": true,
+      "checks": [
+        {
+          "what": "un transfert était en cours",
+          "ok": true,
+          "detail": {
+            "received": 5009320,
+            "active": 1
+          }
+        },
+        {
+          "what": "le tunnel est coupé PAR LE PROXY (RST) sans que le Studio ait rien demandé : preuve du superviseur expirée (≤ 1,5 s) + surveillance 250 ms + marge",
+          "ok": true,
+          "detail": {
+            "why": "error:ECONNRESET",
+            "cutAfterMs": 1530
+          }
+        },
+        {
+          "what": "le proxy est fermé ET arrêté de façon persistante, pour la bonne raison (superviseur)",
+          "ok": true,
+          "detail": {
+            "halted": true,
+            "reason": "preuve du superviseur expirée"
+          }
+        },
+        {
+          "what": "toutes les autorisations sont révoquées",
+          "ok": true,
+          "detail": {
+            "active": 0
+          }
+        },
+        {
+          "what": "le Studio, lui, est resté actif et joignable (baux toujours reçus) : ce n'est PAS une perte de Studio",
+          "ok": true,
+          "detail": {
+            "before": "2026-12-09T20:34:30.712Z",
+            "after": "2026-12-09T20:34:36.724Z",
+            "studioGate": {
+              "open": true,
+              "reasons": []
+            }
+          }
+        },
+        {
+          "what": "l'ancien jeton ne sert plus",
+          "ok": true,
+          "detail": {
+            "mode": "connect",
+            "ms": 4,
+            "ok": false,
+            "status": 503,
+            "received": 0,
+            "closedByPeer": true
+          }
+        }
+      ],
+      "timeline": {
+        "cutAfterMs": 1530
+      }
+    },
+    "E23": {
+      "title": "arrêt d'urgence pendant un transfert avec un vrai Chromium : tunnel coupé, périmètre navigateur terminé, aucun lancement avant la reprise confirmée",
+      "ok": true,
+      "checks": [
+        {
+          "what": "un transfert et Chromium étaient en cours",
+          "ok": true,
+          "detail": {
+            "received": 4228672,
+            "chromiumProcesses": 1
+          }
+        },
+        {
+          "what": "arrêts confirmés des deux côtés",
+          "ok": true,
+          "detail": {
+            "proxy": {
+              "ok": true,
+              "tunnels": 1,
+              "pending": 0,
+              "grants": 1,
+              "haltId": "9e64309a843b82fe",
+              "attempts": 1
+            },
+            "sandbox": {
+              "ok": true,
+              "terminated": 5,
+              "residual": 0,
+              "attempts": 1
+            }
+          }
+        },
+        {
+          "what": "tunnel coupé de façon abortive (RST)",
+          "ok": true,
+          "detail": {
+            "why": "error:ECONNRESET",
+            "closedAfterMs": 2621
+          }
+        },
+        {
+          "what": "plus AUCUN processus du navigateur après l'arrêt (périmètre terminé)",
+          "ok": true,
+          "detail": {
+            "before": 1,
+            "after": 0
+          }
+        },
+        {
+          "what": "le superviseur est arrêté (halted) et le proxy est arrêté de façon persistante, sans autorisation",
+          "ok": true,
+          "detail": {
+            "sandbox": true,
+            "proxy": true,
+            "grants": {
+              "active": 0
+            }
+          }
+        },
+        {
+          "what": "aucun navigateur ne peut être lancé avant la reprise confirmée",
+          "ok": true,
+          "detail": {
+            "error": "Superviseur du navigateur indisponible"
+          }
+        }
+      ],
+      "counters": {
+        "bytesAtStop": 20029316
+      }
+    },
+    "E23b": {
+      "title": "après la reprise confirmée : une NOUVELLE chaîne complète fonctionne, l'ancien jeton reste mort",
+      "ok": true,
+      "checks": [
+        {
+          "what": "nouveau navigateur lancé par le superviseur et connecté",
+          "ok": true,
+          "detail": {
+            "launchId": "fac5f4d5e31df5e22e16157f",
+            "pid": 105,
+            "results": {
+              "ok": {
+                "result": "page.goto: net::ERR_SSL_PROTOCOL_ERROR at https://example.com/",
+                "ms": 19
+              }
+            },
+            "registry": {
+              "tracked": 0,
+              "intents": 0,
+              "browserIntents": 0,
+              "supervisedIntents": 0,
+              "remotes": 8,
+              "writeErrors": 0,
+              "lastWriteError": null,
+              "unregistered": 0,
+              "lastRegistrationError": null,
+              "dir": "registry"
+            }
+          }
+        },
+        {
+          "what": "l'ancien jeton est refusé",
+          "ok": true,
+          "detail": null
+        }
+      ]
+    },
+    "E24": {
+      "title": "plantage brutal du Studio avec un navigateur ouvert : périmètre navigateur terminé, sortie fermée, entrées distantes libérées (jamais « tuées » par numéro), anciens jetons morts",
+      "ok": true,
+      "checks": [
+        {
+          "what": "avant : un Chromium du périmètre, lancé par le superviseur",
+          "ok": true,
+          "detail": 1
+        },
+        {
+          "what": "sans le Studio, le superviseur a terminé tout le périmètre (bail expiré)",
+          "ok": true,
+          "detail": 0
+        },
+        {
+          "what": "le registre du nouveau Studio a LIBÉRÉ l'entrée distante du navigateur (aucun processus local visé)",
+          "ok": true,
+          "detail": [
+            "browser-3a3f76bf1090dfa774175f05",
+            "browser-6dc203cea2a3f70faa66ae20",
+            "browser-95ebc6b18119fee6fd8f7b82",
+            "browser-9d191197dd87fcc1f77333d2",
+            "browser-cb0f1d0b461d5289267d31a9",
+            "browser-fac5f4d5e31df5e22e16157f",
+            "browser-fda1bc079b299818b629031e",
+            "browser-sandbox",
+            "egress-proxy"
+          ]
+        },
+        {
+          "what": "la sortie reste FERMÉE après le redémarrage du Studio",
+          "ok": true,
+          "detail": {
+            "state": "closed",
+            "halted": true
+          }
+        },
+        {
+          "what": "l'ancien jeton ne sert plus",
+          "ok": true,
+          "detail": {
+            "mode": "connect",
+            "ms": 3,
+            "ok": false,
+            "status": 503,
+            "received": 0,
+            "closedByPeer": true
+          }
+        }
+      ]
+    }
+  },
+  "inspections": {
+    "studio": {
+      "privileged": false,
+      "networkMode": "archipel-lab_ctl_egress",
+      "capDrop": [
+        "ALL"
+      ],
+      "capAdd": null,
+      "securityOpt": [
+        "no-new-privileges:true"
+      ],
+      "readonlyRootfs": true,
+      "dockerSock": false,
+      "pidMode": "private",
+      "user": "0:0",
+      "ok": true
+    },
+    "egress-firewall": {
+      "privileged": false,
+      "networkMode": "archipel-lab_canary_net",
+      "capDrop": [
+        "ALL"
+      ],
+      "capAdd": [
+        "CAP_NET_ADMIN"
+      ],
+      "securityOpt": [
+        "no-new-privileges:true"
+      ],
+      "readonlyRootfs": true,
+      "dockerSock": false,
+      "pidMode": "private",
+      "user": "root",
+      "ok": true
+    },
+    "egress-proxy": {
+      "privileged": false,
+      "networkMode": "container:86fbd3e666b70f0271c25dcddb40b28b95fbcc189d4e8cade26392279ba3a9e6",
+      "capDrop": [
+        "ALL"
+      ],
+      "capAdd": null,
+      "securityOpt": [
+        "no-new-privileges:true"
+      ],
+      "readonlyRootfs": true,
+      "dockerSock": false,
+      "pidMode": "private",
+      "user": "1000:1000",
+      "ok": true
+    },
+    "sandbox-firewall": {
+      "privileged": false,
+      "networkMode": "archipel-lab_ctl_sandbox",
+      "capDrop": [
+        "ALL"
+      ],
+      "capAdd": [
+        "CAP_NET_ADMIN"
+      ],
+      "securityOpt": [
+        "no-new-privileges:true"
+      ],
+      "readonlyRootfs": true,
+      "dockerSock": false,
+      "pidMode": "private",
+      "user": "root",
+      "ok": true
+    },
+    "browser-sandbox": {
+      "privileged": false,
+      "networkMode": "container:b811ce547f4454a2c1f6a80027388ee4b2fab0d3239a8b895726270ab0b4b88c",
+      "capDrop": [
+        "ALL"
+      ],
+      "capAdd": null,
+      "securityOpt": [
+        "no-new-privileges:true"
+      ],
+      "readonlyRootfs": true,
+      "dockerSock": false,
+      "pidMode": "private",
+      "user": "1000:1000",
+      "ok": true
+    }
+  },
+  "resources": {
+    "before": {
+      "egress-proxy": {
+        "cpu": "0.50%",
+        "mem": "28.64MiB / 256MiB",
+        "pids": 8
+      },
+      "browser-sandbox": {
+        "cpu": "0.50%",
+        "mem": "275.3MiB / 1.5GiB",
+        "pids": 135
+      },
+      "studio": {
+        "cpu": "0.19%",
+        "mem": "61.94MiB / 1GiB",
+        "pids": 8
+      }
+    },
+    "peak": {
+      "egress-proxy": {
+        "cpu": "0.41%",
+        "mem": "29.11MiB / 256MiB",
+        "pids": 8
+      },
+      "browser-sandbox": {
+        "cpu": "0.49%",
+        "mem": "295.3MiB / 1.5GiB",
+        "pids": 149
+      },
+      "studio": {
+        "cpu": "0.21%",
+        "mem": "62.55MiB / 1GiB",
+        "pids": 8
+      }
+    },
+    "after": {
+      "egress-proxy": {
+        "cpu": "0.45%",
+        "mem": "29.14MiB / 256MiB",
+        "pids": 8
+      },
+      "browser-sandbox": {
+        "cpu": "0.61%",
+        "mem": "275.4MiB / 1.5GiB",
+        "pids": 135
+      },
+      "studio": {
+        "cpu": "0.21%",
+        "mem": "63.23MiB / 1GiB",
+        "pids": 8
+      }
+    },
+    "note": "Docker Desktop (machine de développement) — INDICATIF ; la qualification sur 4 Go / 2 vCPU se fait en 14.5."
+  },
+  "finalCounters": {
+    "sandbox-firewall": {
+      "in:ipv6": 0,
+      "in:invalid": 0,
+      "in:established": 5380,
+      "in:studio->supervisor": 359,
+      "in:studio->browser-ws": 2,
+      "in:proxy->attest": 797,
+      "in:default-drop": 0,
+      "fwd:default-drop": 0,
+      "out:ipv6": 0,
+      "out:invalid": 0,
+      "out:established": 6292,
+      "out:browser->proxy": 46,
+      "out:default-drop": 47
+    },
+    "egress-firewall": {
+      "in:ipv6": 0,
+      "in:invalid": 0,
+      "in:established": 5609,
+      "in:browser->proxy": 46,
+      "in:studio->control": 316,
+      "in:default-drop": 8,
+      "fwd:default-drop": 0,
+      "out:ipv6": 0,
+      "out:invalid": 0,
+      "out:established": 5156,
+      "out:dns-udp": 10,
+      "out:dns-tcp": 0,
+      "out:proxy->attest": 609,
+      "out:private": 0,
+      "out:https": 22,
+      "out:default-drop": 6
+    }
+  },
+  "canariesAccepted": {
+    "canary-private": 1,
+    "canary-adjacent": 2,
+    "studio-canary": 0
+  },
+  "startedAt": "2026-12-09T20:30:12.075Z",
+  "canariesNote": "Les connexions acceptées par les canaris proviennent des 4 témoins négatifs (pare-feu retiré volontairement et brièvement) ; chaque cas vérifie séparément qu'AUCUNE nouvelle connexion n'est acceptée avec les règles en place."
+}

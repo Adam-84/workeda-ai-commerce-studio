@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, appendFileSync, existsSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync, appendFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createStudio } from '../src/studio.js';
 import { findSecret, normalizeItem, canRead, rank, buildContext, findDuplicate, freshness } from '../src/memory-core.js';
 
-const tmp = () => mkdtempSync(join(tmpdir(), 'archipel-memory-'));
+import { testDirectories } from './helpers/test-directories.js';
+
+const createTestDirectory = testDirectories(test, 'archipel-memory-');
+
+const tmp = () => createTestDirectory();
 const PROFILES = [
   { slug: 'lucas', displayName: 'Lucas', role: 'Catalogue', department: 'Catalogue' },
   { slug: 'noah', displayName: 'Noah', role: 'Veille', department: 'Marketing' },
