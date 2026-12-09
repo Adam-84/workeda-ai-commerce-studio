@@ -40,7 +40,7 @@ export const markFictive = (drafts) => drafts.map((d) => ({
   tags: [...new Set([...(Array.isArray(d.tags) ? d.tags.filter((t) => typeof t === 'string') : []), 'simulation', 'fictif'])].slice(0, 10)
 }));
 
-export function createOrchestrator({ studio, profiles = () => [], runner = realClaude, memoryFor = () => '', maxActive = LIMITS.maxActive, pumpEveryMs = 0, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', browserBridge = null, bridgeUrl = () => '', stop: stopOptions = {}, stopBoundMs = null } = {}) {
+export function createOrchestrator({ studio, profiles = () => [], runner = realClaude, memoryFor = () => '', maxActive = LIMITS.maxActive, pumpEveryMs = 0, canRun = () => true, engineReason = (engine) => studio.engines?.reason(engine) ?? '', browserBridge = null, bridgeUrl = () => '', stop: stopOptions = {}, stopBoundMs = null, processRegistry = null } = {}) {
   const comm = studio.comm;
   const fictive = comm.scenario === 'fictive'; // essai fictif : aucun web, catalogue ni intégration, même si une tâche en base les réclamait
   // Navigateur Archipel : uniquement en simulation, pour une tâche dont le propriétaire a autorisé la lecture web, chez un agent formé à la navigation.
@@ -63,7 +63,8 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
   const runInfo = new Map(); // runId → { pids, report } : processus lancés par Archipel pour cette exécution (jamais ceux de l'utilisateur)
   try { const saved = comm.getMeta?.(STOP_FLAG); if (saved) { halted = true; controller.abort(); lastStop = { ...JSON.parse(saved), persisted: true }; } } catch { /* indicateur illisible : pas d'arrêt hérité */ }
   const newGate = () => { const gate = { epoch, signal: controller.signal }; gate.dead = () => halted || gate.epoch !== epoch; return gate; };
-  const trackPid = (runId, pid) => { if (!runId || !Number.isInteger(pid)) return; const info = runInfo.get(runId) ?? { pids: [], report: null }; if (!info.pids.includes(pid)) info.pids.push(pid); runInfo.set(runId, info); if (runInfo.size > 200) runInfo.delete(runInfo.keys().next().value); };
+  // ctx : identité de l'exécution (tâche, agent, mission) ; extra : dossiers temporaires créés pour elle. Le registre durable ne reçoit que ces champs (aucun secret).
+  const trackPid = (runId, pid, ctx = null, extra = null) => { if (ctx && processRegistry && runId && Number.isInteger(pid)) { try { void Promise.resolve(processRegistry.register({ runId, pid, ...ctx, dirs: [...(extra?.dirs ?? []), ...(extra?.cwd ? [extra.cwd] : [])].filter(Boolean) })).catch(() => {}); } catch { /* le suivi durable ne bloque jamais une exécution */ } } if (!runId || !Number.isInteger(pid)) return; const info = runInfo.get(runId) ?? { pids: [], report: null }; if (!info.pids.includes(pid)) info.pids.push(pid); runInfo.set(runId, info); if (runInfo.size > 200) runInfo.delete(runInfo.keys().next().value); };
   const bounded = (promise, ms) => { let t; return Promise.race([promise, new Promise((_, reject) => { t = setTimeout(() => reject(new Error('délai dépassé')), ms); t.unref?.(); })]).finally(() => clearTimeout(t)); };
 
   const profileOf = (agentId) => { const slug = comm.slugOf(agentId); return slug ? profiles().find((p) => p.slug === slug) ?? null : null; };
@@ -96,15 +97,30 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     setActivity(task.assigneeId, 'idle', 'Arrêté (arrêt d’urgence)');
   }
 
-  const stopStatus = () => ({ halted, stopping: Boolean(stopping), lateDiscarded, report: lastStop, resume: halted ? 'Reprise manuelle du propriétaire requise (confirmation explicite).' : null });
+  const stopStatus = () => ({ halted, stopping: Boolean(stopping), lateDiscarded, report: lastStop, recovering: Boolean(recovering), recovery: lastRecovery, tracking: processRegistry?.status?.() ?? null, resume: halted ? 'Reprise manuelle du propriétaire requise (confirmation explicite).' : null });
+
+  // --- récupération après un plantage du Studio (Phase 14.0, P1) --------------------------------------------------------------------------------
+  // Au démarrage : les processus orphelins enregistrés par le registre durable sont arrêtés SI leur identité est prouvée ; les exécutions interrompues sont closes ; aucune
+  // mission n'est reprise d'elle-même (le propriétaire relance explicitement) ; un orphelin qui survit place le Studio en arrêt d'urgence.
+  let recovering = null, lastRecovery = null;
+  async function recoverOrphans() {
+    const report = await processRegistry.recover();
+    lastRecovery = report;
+    const taskIds = report.interrupted.map((r) => r.taskId).filter(Boolean);
+    try { comm.recover({ autoResume: false, force: taskIds }); } catch { /* l'état des tâches sera revu au prochain démarrage */ }
+    if (report.residual.length) {
+      await emergencyStop({ reason: `Récupération après plantage : ${report.residual.length} processus orphelin(s) non arrêté(s).`, seed: { residual: report.residual.map((r) => ({ runId: r.runId, pid: r.pid, reason: 'orphan_survived' })), errors: report.errors } });
+    }
+    return report;
+  }
 
   // Arrêt global : plusieurs demandes successives partagent le même arrêt en cours, puis chacune refait un bilan idempotent.
-  function emergencyStop({ reason = 'Arrêt d’urgence demandé par le propriétaire' } = {}) {
-    if (!stopping) stopping = runStop(String(reason).slice(0, 200)).finally(() => { stopping = null; });
+  function emergencyStop({ reason = 'Arrêt d’urgence demandé par le propriétaire', seed = {} } = {}) {
+    if (!stopping) stopping = runStop(String(reason).slice(0, 200), seed).finally(() => { stopping = null; });
     return stopping;
   }
-  async function runStop(reason) {
-    const started = Date.now(), repeat = halted && Boolean(lastStop) && !lastStop.persisted, errors = [];
+  async function runStop(reason, seed = {}) {
+    const started = Date.now(), repeat = halted && Boolean(lastStop) && !lastStop.persisted, errors = [...(seed.errors ?? [])];
     halted = true;
     try { comm.setMeta?.(STOP_FLAG, JSON.stringify({ at: new Date().toISOString(), reason })); } catch (e) { errors.push(`indicateur durable d’arrêt non enregistré : ${short(e.message, 120)}`); }
     controller.abort(); // 1. plus aucune nouvelle exécution ; les runners reçoivent l'ordre d'arrêt progressif puis forcé
@@ -123,7 +139,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     if (browser.error) errors.push(browser.error);
     if (browser.remaining) errors.push(`${browser.remaining} session(s) navigateur encore ouverte(s) après l’arrêt.`);
     // 4. bilan par exécution ; un runner muet est déclaré, jamais supposé arrêté
-    const runs = [], residual = repeat ? lastStop.residual.filter((r) => (r.pid === null ? true : alive(r.pid))) : [];
+    const runs = [], residual = [...(repeat ? lastStop.residual.filter((r) => (r.pid === null ? true : alive(r.pid))) : []), ...(seed.residual ?? [])];
     for (const a of mine) {
       const info = a.runId ? runInfo.get(a.runId) : null, row = { runId: a.runId, taskId: a.taskId, agentId: a.agentId, kind: a.kind, pids: info?.pids ?? [], outcome: 'stopped', report: info?.report ?? null };
       const run = a.runId ? comm.getRun(a.runId) : null;
@@ -285,7 +301,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
           mcp = { config, allowed: TOOL_NAMES.map(mcpName) };
         }
         if (gate.dead()) throw haltedError({ pid: null, pids: [], graceful: true, forced: [], residual: [], errors: [], stopped: true, notStarted: true });
-        text = await runner({ model: engine.model, system: built.system, prompt: built.prompt, tools: built.web, ...(mcp ? { mcp } : {}), onEvent: seen.feed, timeoutMs: built.web.length || built.browser ? LIMITS.webTimeoutMs : LIMITS.taskTimeoutMs, signal: gate.signal, stop: timings, onProcess: (pid) => trackPid(run.id, pid) });
+        text = await runner({ model: engine.model, system: built.system, prompt: built.prompt, tools: built.web, ...(mcp ? { mcp } : {}), onEvent: seen.feed, timeoutMs: built.web.length || built.browser ? LIMITS.webTimeoutMs : LIMITS.taskTimeoutMs, signal: gate.signal, stop: timings, onProcess: (pid, info) => trackPid(run.id, pid, { kind: 'task', taskId: task.id, agentId, missionId: task.missionId }, { cwd: info?.cwd, dirs: [browserDir] }) });
       } catch (e) { await closeBrowser(); return e?.halted || gate.dead() ? haltTask(task, run, e, { inbox, observed: seen.state }) : fail(task, run, e, inbox, seen.state); }
       await closeBrowser();
       // Un résultat arrivé après l'ordre d'arrêt (ou après une reprise) est écarté : ni Comms, ni Memory, ni délégation.
@@ -299,7 +315,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
       else if (e?.limit === 'day') { try { comm.setTaskState(task.id, 'queued', short(e.message, 200), { extra: { attempts: Math.max(0, task.attempts - 1) } }); } catch { /* déjà dans un autre état */ } }
       else if (e?.limit === 'root') { try { comm.setTaskState(task.id, 'blocked', short(e.message, 200)); } catch { /* déjà dans un autre état */ } }
       else { try { comm.setTaskState(task.id, 'failed', `Impossible de préparer l’exécution : ${short(e.message, 200)}`); } catch { /* déjà dans un autre état */ } }
-    } finally { clearInterval(heartbeat); if (active.get(key)?.gate === gate) active.delete(key); }
+    } finally { clearInterval(heartbeat); if (run) void processRegistry?.finish(run.id); if (active.get(key)?.gate === gate) active.delete(key); }
   }
 
   function fail(task, run, error, inbox = [], observed = null) {
@@ -369,7 +385,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     inflight.add(p);
   }
   function pump() {
-    if (halted || pumping || !canRun()) return;
+    if (halted || pumping || recovering || !canRun()) return;
     pumping = true;
     try {
       while (!halted && active.size < maxActive) {
@@ -410,7 +426,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
       try {
         const memoryText = scrubContacts(memoryFor(participants(t), { missionId: t.missionId, query: msgsSafe.slice(-3).map((m) => m.body).join(' ') }));
         const prompt = replyPrompt({ agentName: a.name, title: privateMission(t.missionId) ? 'Sous-mission issue des intégrations' : t.title, memoryText, thread: msgsSafe.map((m) => ({ sender: m.senderType === 'user' ? 'user' : 'agent', who: m.senderAgentId ? comm.nameOf(m.senderAgentId) : 'Propriétaire', at: m.createdAt, body: m.body })) });
-        const text = await runner({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId), { fictive }), prompt: scrubContacts(prompt), tools: [], onEvent: seen.feed, timeoutMs: LIMITS.plainTimeoutMs, signal: gate.signal, stop: timings, onProcess: (pid) => trackPid(run.id, pid) });
+        const text = await runner({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId), { fictive }), prompt: scrubContacts(prompt), tools: [], onEvent: seen.feed, timeoutMs: LIMITS.plainTimeoutMs, signal: gate.signal, stop: timings, onProcess: (pid, info) => trackPid(run.id, pid, { kind: 'reply', agentId, missionId: t.missionId }, { cwd: info?.cwd }) });
         if (gate.dead()) throw Object.assign(new Error('Résultat tardif écarté.'), { halted: true, late: true });
         const ended = comm.endRun(run.id, { state: 'done', costUsd: seen.state.cost, usage: seen.state.usage, models: seen.state.models, quota: seen.state.quota });
         comm.postMessage(threadId, { kind: 'message', body: short(String(text).trim(), LIMITS.body), replyTo: msgs.at(-1)?.id ?? null }, { type: 'agent', agentId, runId: ended.id });
@@ -432,7 +448,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
         for (const id of inbox) { try { comm.markDelivery(id, agentId, 'error', e.message); } catch { /* déjà traité */ } }
         try { comm.postMessage(threadId, { kind: 'system', body: `${a.name} n'a pas pu répondre : ${short(e.message, 300)}` }, { type: 'system' }); } catch { /* fil clos */ }
         setActivity(agentId, 'blocked', short(e.message, 120));
-      } finally { if (active.get(key)?.gate === gate) active.delete(key); }
+      } finally { void processRegistry?.finish(run.id); if (active.get(key)?.gate === gate) active.delete(key); }
     })().finally(() => { inflight.delete(p); pumpSafely(); });
     inflight.add(p);
     return { started: true, runId: run.id, agentId, threadId };
@@ -442,9 +458,14 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     pump, replyInThread, profileOf, webToolsOf, emergencyStop, resume, emergencyStatus: stopStatus,
     get halted() { return halted; }, get signal() { return controller.signal; },
     // Résout quand plus rien ne tourne (tests, arrêt propre).
-    async idle() { while (inflight.size) await Promise.allSettled([...inflight]); },
-    activity: () => ({ active: [...active.values()].map(({ gate, ...a }) => a), maxActive, lastPump, runs: comm.activeRuns(), halted }),
-    start() { comm.recover(); if (pumpEveryMs > 0 && !timer) { timer = setInterval(pumpSafely, pumpEveryMs); timer.unref?.(); } pump(); return this; },
+    async idle() { while (inflight.size || recovering) await Promise.allSettled([...inflight, ...(recovering ? [recovering] : [])]); },
+    activity: () => ({ active: [...active.values()].map(({ gate, ...a }) => a), maxActive, lastPump, runs: comm.activeRuns(), halted, recovering: Boolean(recovering) }),
+    recovery: () => recovering ?? Promise.resolve(lastRecovery),
+    start() {
+      comm.recover(processRegistry ? { autoResume: false } : undefined); // avec un registre durable, aucune mission interrompue n'est remise en file d'elle-même
+      if (processRegistry && !recovering) recovering = recoverOrphans().catch((e) => { lastRecovery = { at: new Date().toISOString(), error: short(String(e?.message ?? e), 200), interrupted: [], residual: [], unidentified: [], corrupt: [], terminated: 0, released: { dirs: 0, entries: 0 }, errors: [short(String(e?.message ?? e), 200)], complete: false }; return lastRecovery; }).finally(() => { recovering = null; pumpSafely(); });
+      if (pumpEveryMs > 0 && !timer) { timer = setInterval(pumpSafely, pumpEveryMs); timer.unref?.(); } pump(); return this;
+    },
     stop() { if (timer) clearInterval(timer); timer = null; }
   };
 }

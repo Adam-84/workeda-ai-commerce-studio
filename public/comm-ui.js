@@ -3,7 +3,7 @@
 // Rien n'est affiché qui ne vienne du serveur : pas de réponse inventée, pas d'activité simulée.
 import {
   groupThreads, filterThreads, threadTitle, threadKindLabel, messageKindLabel, deliveryLabel, taskStateLabel, taskActions, taskTree, isOpen,
-  dateFr, dueLabel, attemptsLabel, sourceLine, verificationLine, costLine, engineLine, activeText, runLine, side, NOTIFICATION
+  dateFr, dueLabel, attemptsLabel, sourceLine, verificationLine, costLine, engineLine, activeText, runLine, side, NOTIFICATION, safetyLines
 } from './comm-view.js';
 import { SOURCES, engineLabel, engineFromValue, optionNodes, signalLine, armOnChange } from './engine-view.js';
 
@@ -280,15 +280,35 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
       h('div', { class: 'row' }, btn), out, err];
   }
 
+  // --- sécurité des exécutions : arrêt d'urgence et récupération après un plantage (propriétaire seulement : route /api/comm/emergency-status) ---
+  function safetySection(status) {
+    const view = safetyLines(status), out = h('p', { class: 'note', role: 'status' }), err = errBox();
+    const run = (path, body, done) => async () => { try { await send('POST', path, body); announce(done); await loadActivity(done); } catch (x) { err.textContent = x.message; throw x; } };
+    return h('section', { class: 'comm-safety', 'aria-label': 'Sécurité des exécutions' },
+      h('h3', {}, 'Sécurité des exécutions'),
+      h('p', { class: view.state.tone === 'err' ? 'err' : 'note', role: view.state.tone === 'err' ? 'alert' : 'status' }, view.state.text),
+      view.items.length > 0 && h('ul', {}, view.items.map((line) => h('li', {}, line))),
+      view.problems.length > 0 && h('ul', {}, view.problems.map((line) => h('li', { class: 'err' }, line))),
+      view.residual.length > 0 && h('p', { class: 'err' }, 'Processus à vérifier à la main : ' + view.residual.map((r) => (r.name ?? 'processus') + ' n° ' + r.pid).join(', ') + '.'),
+      view.unidentified.length > 0 && h('p', { class: 'note' }, 'Processus non identifiés (laissés intacts) : ' + view.unidentified.map((r) => (r.name ?? 'processus') + ' n° ' + r.pid).join(', ') + '.'),
+      status && h('div', { class: 'row' },
+        status.halted
+          ? [confirmBtn('Reprendre le travail des agents…', 'Confirmer la reprise', run('/api/comm/emergency-resume', { confirm: true }, 'Reprise confirmée')),
+            (view.residual.length > 0 || (status.report?.residual ?? []).length > 0) && confirmBtn('Reprendre en reconnaissant les processus restants…', 'Je les ai vérifiés : confirmer', run('/api/comm/emergency-resume', { confirm: true, acknowledgeResidual: true }, 'Reprise confirmée (processus restants reconnus)'))]
+          : confirmBtn('Arrêt d’urgence…', 'Confirmer l’arrêt de tous les agents', run('/api/comm/emergency-stop', { reason: 'Arrêt demandé depuis le Comms Center' }, 'Arrêt d’urgence effectué'), 'danger')),
+      out, err);
+  }
+
   // --- activité ---
   async function loadActivity(msg = '') {
     reload = () => loadActivity();
     try {
-      const [act, usage, runs, status, check, shop, engines, limits] = await Promise.all([get('/api/comm/activity'), get('/api/comm/usage'), get('/api/comm/runs?limit=30'), get('/api/comm/status'), get('/api/comm/check'), get('/api/shop/status').catch(() => null), get('/api/engines').catch(() => null), get('/api/comm/limits')]);
+      const [act, usage, runs, status, check, shop, engines, limits, safety] = await Promise.all([get('/api/comm/activity'), get('/api/comm/usage'), get('/api/comm/runs?limit=30'), get('/api/comm/status'), get('/api/comm/check'), get('/api/shop/status').catch(() => null), get('/api/engines').catch(() => null), get('/api/comm/limits'), get('/api/comm/emergency-status').catch(() => null)]);
       const err = errBox(), out = h('p', { class: 'note', role: 'status' }, msg);
       const sync = h('button', { type: 'button', class: 'primary', onclick: async () => { sync.disabled = true; try { const r = await send('POST', '/api/comm/import'); announce('Journal importé'); await loadActivity(`Journal : ${r.applied} appliqué(s), ${r.superseded} plus ancien(s) conservé(s), ${r.invalid} invalide(s).${r.warnings.length ? ` ${r.warnings.slice(0, 3).join(' ')}` : ''}`); } catch (x) { fail(err, x); sync.disabled = false; } } }, 'Importer le journal des autres ordinateurs');
       put(box.activity,
         status.scenario === 'fictive' && h('p', { class: 'note', role: 'status' }, 'Mode scénario fictif : base d’essai isolée, aucun web, catalogue Shopify ni intégration ne peut être donné à un agent.'),
+        safetySection(safety),
         h('h3', {}, 'En ce moment'), h('p', { role: 'status' }, activeText(act.active, nameOf)), act.lastPump?.quota && h('p', { class: 'err' }, 'Quota quotidien atteint : les tâches en file attendent demain.'),
         h('p', { class: 'note' }, `${act.maxActive} agents actifs au maximum à la fois. Claude Code ${status.engines.claudeCode ? 'détecté' : 'non détecté'} · Codex ${status.engines.codexCli ? 'détecté' : 'non détecté'} (« détecté » : présent sur le PC, pas forcément connecté).`),
         shop && shopSection(shop),

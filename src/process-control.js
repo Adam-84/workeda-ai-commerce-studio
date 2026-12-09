@@ -6,7 +6,7 @@
 //    « taskkill » sans /F), attente bornée ; étape 2 « forcée » (SIGKILL ; « taskkill /F /T »), attente bornée ;
 //  - les processus encore vivants après les deux étapes sont rapportés (« residual »), jamais passés sous silence.
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 export const STOP_TIMINGS = Object.freeze({ graceMs: 3000, forceMs: 5000, pollMs: 100 });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -52,7 +52,70 @@ export async function listDescendants(rootPid, { platform = process.platform, ex
 }
 
 // Jamais le Studio, son parent (le shell ou l'application qui l'a lancé), ni un identifiant système.
-const protectedPid = (pid) => !Number.isInteger(pid) || pid <= 4 || pid === process.pid || pid === process.ppid;
+export const protectedPid = (pid, extra = []) => !Number.isInteger(pid) || pid <= 4 || pid === process.pid || pid === process.ppid || extra.includes(pid);
+
+// Signal vers un processus dont Archipel a PROUVÉ l'identité (registre durable, voir process-registry.js) mais dont il n'a plus l'objet « child ».
+// Sous Windows, « tree: false » (défaut) n'emploie pas « /T » : les liens de parenté ne sont pas mis à jour par le système et un numéro réutilisé pourrait
+// désigner des enfants étrangers ; chaque processus de la liste vérifiée est visé individuellement.
+export function signalPid(pid, level, { platform = process.platform, tree = false, run: exec = execFile, extraProtected = [] } = {}) {
+  if (protectedPid(pid, extraProtected)) throw Object.assign(new Error('processus protégé'), { code: 'EPROTECTED' });
+  if (platform === 'win32') {
+    exec('taskkill', level === 'KILL' ? ['/PID', String(pid), '/F', ...(tree ? ['/T'] : [])] : ['/PID', String(pid)], { windowsHide: true }, () => {});
+    return;
+  }
+  process.kill(pid, level === 'KILL' ? 'SIGKILL' : 'SIGTERM');
+}
+
+// Table des processus : numéro → { ppid, start, name }. « start » est l'heure RÉELLE de départ du processus (FileTime sous Windows, « starttime » de /proc sous Linux,
+// date de départ de « ps » ailleurs) : deux processus qui ont successivement porté le même numéro ont deux heures de départ différentes.
+const normalName = (value) => String(value ?? '').trim().replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
+export async function processTable({ platform = process.platform, exec = run, readdir = (dir) => readdirSync(dir), read = (path) => readFileSync(path, 'utf8') } = {}) {
+  const table = new Map();
+  if (platform === 'win32') {
+    const out = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { "$($_.ProcessId)|$($_.ParentProcessId)|$($_.CreationDate.ToFileTimeUtc())|$($_.Name)" } }']);
+    if (out.error && !out.stdout) return { ok: false, error: String(out.error.message ?? out.error).slice(0, 200) };
+    for (const line of out.stdout.split(/\r?\n/)) {
+      const m = /^(\d+)\|(\d+)\|(\d+)\|(.+)$/.exec(line.trim());
+      if (m) table.set(Number(m[1]), { ppid: Number(m[2]), start: m[3], name: normalName(m[4]) });
+    }
+  } else if (platform === 'linux') {
+    let names;
+    try { names = readdir('/proc'); } catch (error) { return { ok: false, error: String(error.message ?? error).slice(0, 200) }; }
+    for (const name of names) {
+      if (!/^\d+$/.test(name)) continue;
+      let stat; try { stat = read(`/proc/${name}/stat`); } catch { continue; } // processus disparu entre-temps
+      const open = stat.indexOf('('), close = stat.lastIndexOf(')');
+      if (open < 0 || close < open) continue;
+      const rest = stat.slice(close + 2).split(' ');
+      if (rest[0] === 'Z' || rest[0] === 'X') continue; // zombie : déjà mort
+      const ppid = Number(rest[1]), start = rest[19];
+      if (Number.isInteger(ppid) && /^\d+$/.test(start ?? '')) table.set(Number(name), { ppid, start, name: normalName(stat.slice(open + 1, close)) });
+    }
+  } else {
+    const out = await exec('ps', ['-Ao', 'pid=,ppid=,lstart=,comm=']);
+    if (out.error && !out.stdout) return { ok: false, error: String(out.error.message ?? out.error).slice(0, 200) };
+    for (const line of out.stdout.split(/\r?\n/)) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s+(.+)$/.exec(line);
+      if (m) table.set(Number(m[1]), { ppid: Number(m[2]), start: m[3].replace(/\s+/g, ' '), name: normalName(m[4]) });
+    }
+  }
+  return { ok: true, table };
+}
+
+// Descendants d'un processus d'après une table (un processus plus ancien que son « parent » n'en est pas un : numéro de parent réutilisé).
+export function descendantsIn(table, rootPid, limit = 500) {
+  const older = (child, parent) => /^\d+$/.test(child.start) && /^\d+$/.test(parent.start) && BigInt(child.start) < BigInt(parent.start);
+  const children = new Map();
+  for (const [pid, info] of table) {
+    const parent = table.get(info.ppid);
+    if (!parent || pid === info.ppid || older(info, parent)) continue;
+    if (!children.has(info.ppid)) children.set(info.ppid, []);
+    children.get(info.ppid).push(pid);
+  }
+  const out = [], queue = [rootPid], seen = new Set([rootPid]);
+  while (queue.length && out.length < limit) for (const pid of children.get(queue.shift()) ?? []) if (!seen.has(pid)) { seen.add(pid); out.push(pid); queue.push(pid); }
+  return out;
+}
 
 function defaultSignal(pid, level, { platform = process.platform, child = null } = {}) {
   const own = child && pid === child.pid && typeof child.kill === 'function';

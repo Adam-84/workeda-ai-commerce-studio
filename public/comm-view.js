@@ -105,3 +105,30 @@ export function runLine(r, nameOf) {
 export const side = (m) => (m.senderType === 'user' ? 'own' : m.senderType === 'system' ? 'system' : 'agent');
 export const statusChipClass = (s) => `comm-${s}`;
 export const unreadCount = (notifications) => notifications.length;
+
+// Sécurité des exécutions (arrêt d'urgence et récupération après un plantage, Phase 14.0). Texte pur : rien n'est affiché qui ne vienne du serveur.
+// Ces informations (numéros et noms de processus) ne sont servies qu'au propriétaire, par la route /api/comm/emergency-status.
+export function safetyLines(status) {
+  if (!status) return { state: { tone: 'note', text: 'État de l’arrêt d’urgence indisponible.' }, items: [], problems: [], residual: [], unidentified: [] };
+  const r = status.recovery ?? null;
+  const reason = status.report?.reason ? ` (${status.report.reason})` : '';
+  const state = status.recovering ? { tone: 'note', text: 'Récupération après un plantage en cours : aucune exécution ne démarre avant sa fin.' }
+    : status.halted ? { tone: 'err', text: `Arrêt d’urgence ACTIF${reason} : aucune exécution ne démarre. Reprise manuelle du propriétaire requise.` }
+      : { tone: 'ok', text: 'Aucun arrêt d’urgence : les agents peuvent travailler.' };
+  const items = [], problems = [];
+  if (r && !r.error) {
+    const n = (r.interrupted ?? []).length;
+    items.push(n ? `Exécutions récupérées après un plantage : ${n} (aucune n’est reprise automatiquement ; relancez-les depuis Comms si besoin).` : 'Aucune exécution à récupérer au dernier démarrage.');
+    if (n) items.push(`Processus orphelins arrêtés : ${r.terminated ?? 0}.`);
+    if ((r.unidentified ?? []).length) items.push(`Processus non identifiés : ${r.unidentified.length} (jamais arrêtés : leur identité ne peut pas être prouvée).`);
+    if ((r.residual ?? []).length) items.push(`Processus encore vivants après l’arrêt forcé : ${r.residual.length}.`);
+    const freed = r.released ?? { dirs: 0, entries: 0 };
+    if (n) items.push(`Ressources libérées : ${freed.dirs} dossier(s) temporaire(s), ${freed.entries} entrée(s) du registre.`);
+    if ((r.corrupt ?? []).length) items.push(`Fichiers du registre corrompus (mis en quarantaine) : ${r.corrupt.length}.`);
+  }
+  for (const message of r?.errors ?? []) problems.push(message);
+  if (r?.error) problems.push(`La récupération a échoué : ${r.error}`);
+  for (const message of status.report?.errors ?? []) if (!problems.includes(message)) problems.push(message);
+  if ((status.tracking?.writeErrors ?? 0) > 0) problems.push(`Registre des processus : ${status.tracking.writeErrors} écriture(s) en échec${status.tracking.lastWriteError ? ` (${status.tracking.lastWriteError})` : ''}.`);
+  return { state, items, problems, residual: r?.residual ?? [], unidentified: r?.unidentified ?? [] };
+}

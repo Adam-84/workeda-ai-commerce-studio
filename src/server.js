@@ -55,9 +55,12 @@ if (scenario === 'fictive' && process.env.ARCHIPEL_BROWSER_ENGINE === '1') {
     console.warn('Browser Center désactivé : empreinte du propriétaire indisponible ou invalide.');
   }
 }
+// Registre durable des processus lancés par Archipel (Phase 14.0, P1) : le Studio suivant arrête ceux qu'un plantage aurait laissés derrière lui.
+const processRegistry = (await import('./process-registry.js')).createProcessRegistry({ dir: join(dirname(dbFile), 'process-registry') });
 const browserManager = browserAuth
   ? (await import('./browser-engine.js')).createBrowserManager({
     profiles: loaded.profiles.map(profile => profile.slug),
+    processObserver: { opened: ({ pid, mode }) => processRegistry.attach({ id: 'chromium-' + pid, pid, mode }), closed: (pid) => processRegistry.finish('chromium-' + pid) },
     browserChannel: process.env.ARCHIPEL_BROWSER_CHANNEL || undefined,
     profileStore: accountManager?.navigation
   })
@@ -67,7 +70,7 @@ const browserManager = browserAuth
 const browserBridge = browserManager && process.env.ARCHIPEL_AGENT_BROWSER === '1'
   ? (await import('./browser-bridge.js')).createBrowserBridge({ engine: browserManager, authorizeRun: ({ runId }) => studio.comm?.getRun?.(runId)?.state === 'running' })
   : undefined;
-const server = createApp({ studio, skills, browserManager, browserAuth, browserBridge, accountManager, publicDir: fileURLToPath(new URL('../public', import.meta.url)), agentFiles: { profiles: loaded.profiles, warnings }, pumpEveryMs: 5000 });
+const server = createApp({ studio, skills, browserManager, browserAuth, browserBridge, accountManager, processRegistry, publicDir: fileURLToPath(new URL('../public', import.meta.url)), agentFiles: { profiles: loaded.profiles, warnings }, pumpEveryMs: 5000 });
 server.on('error', (e) => {
   if (e.code !== 'EADDRINUSE') throw e;
   console.error(`Le port ${port} est déjà utilisé : le studio tourne peut-être déjà. Fermez l'autre fenêtre ou choisissez un autre port avec PORT.`);

@@ -132,7 +132,7 @@ Ordre : 14.1 → 14.2 → 14.3 → 14.4 puis 14.5, avant tout accès Internet r�
 **Prérequis avant le jalon 14.1** (aucun n'est une autorisation d'implémenter) :
 
 1. **CI verte sur Linux** : acquise pour le code actuel (voir `docs/REVUE-PR-25.md`, section 3 : 813 tests, Chromium réel 55/55). Elle devra rester verte et couvrir chaque jalon.
-1 bis. **Arrêt d'urgence (F6) : corrigé** pour les pages fictives (section 8 ci-dessous). Reste à faire avant toute page réelle : les quatre points « Phase 14 » de la section 8 (proxy de sortie coupé par l'arrêt, processus orphelins après un plantage du Studio, preuve sur Linux réel, signal doux sous Windows).
+1 bis. **Arrêt d'urgence (F6) : corrigé** pour les pages fictives (section 8 ci-dessous). Reste à faire avant toute page réelle : les trois points « Phase 14 » restants de la section 8 (proxy de sortie coupé par l'arrêt, preuve sur Linux réel, signal doux sous Windows) ; les processus orphelins après un plantage sont traités en 14.0 (section 10).
 2. **Preuve d'évasion** rédigée avant tout code réseau (SSRF après résolution DNS, IPv6, redirections, rebinding DNS, ports non standard), exécutée en CI sur Linux dans le conteneur, et arrêt du jalon en cas d'échec.
 3. **Décision sur les runners IA** : le processus `claude` doit joindre l'API d'Anthropic, ce que le schéma des réseaux ne prévoit pas encore (voir correction 3).
 4. **Mesures sur la cible** (Linux, 2 vCPU, 4 Go), pas sur le poste Windows : voir correction 5.
@@ -152,7 +152,7 @@ Ordre : 14.1 → 14.2 → 14.3 → 14.4 puis 14.5, avant tout accès Internet r�
 **À faire en Phase 14, avant toute page réelle** (aucun n'est implémenté) :
 
 1. **Le proxy de sortie (14.2) doit être coupé par l'arrêt d'urgence** : fermeture des connexions en cours, retrait de la liste blanche, refus de toute nouvelle connexion jusqu'à la reprise manuelle. Aujourd'hui il n'existe pas (proxy mort) : l'arrêt ferme le moteur et le pont, c'est suffisant tant qu'aucune sortie n'existe. Test attendu : arrêt pendant un transfert.
-2. **Processus orphelins après un plantage ou un redémarrage du Studio** : les numéros de processus des exécutions ne sont gardés qu'en mémoire. Si le Studio meurt brutalement, un `claude` lancé avant (et son serveur MCP) peut survivre sans que le Studio le retrouve. L'arrêt durable empêche toute reprise automatique, pas la survie de ces processus. Prévoir : enregistrer numéro et heure de départ du processus de chaque exécution, et au démarrage ne terminer **que** ceux dont l'heure de départ correspond encore (jamais un numéro réutilisé), puis les signaler.
+2. **FAIT en Phase 14.0 (prérequis P1, voir section 10).** Texte d'origine : **processus orphelins après un plantage ou un redémarrage du Studio** : les numéros de processus des exécutions ne sont gardés qu'en mémoire. Si le Studio meurt brutalement, un `claude` lancé avant (et son serveur MCP) peut survivre sans que le Studio le retrouve. L'arrêt durable empêche toute reprise automatique, pas la survie de ces processus. Prévoir : enregistrer numéro et heure de départ du processus de chaque exécution, et au démarrage ne terminer **que** ceux dont l'heure de départ correspond encore (jamais un numéro réutilisé), puis les signaler.
 3. **Preuve sur Linux réel** : la CI Linux exécute le test d'arbre de processus (descendant terminé, voisin intact) ; il manque une preuve dans le conteneur de production (`pids_limit`, `init`, `PID 1`) et sous AppArmor/seccomp, qui peuvent interdire d'envoyer un signal à un descendant. Ajouter un cas au banc `tools/browser-linux-attest.mjs`.
 4. **Signal doux sous Windows** : Node ne peut pas envoyer de signal doux ; le processus racine est terminé d'emblée, ses descendants reçoivent `taskkill` sans `/F` puis avec `/F` après le délai. À réexaminer si un jour un descendant doit pouvoir se terminer proprement.
 
@@ -170,7 +170,7 @@ La PR n° 25 est fusionnée dans `main` (commit `640cebd`). La navigation reste 
 
 | # | Prérequis obligatoire | Preuve attendue (critère de sortie) | Jalon |
 | --- | --- | --- | --- |
-| P1 | **Récupération et arrêt des processus orphelins après un plantage du Studio.** Enregistrer, pour chaque exécution, le numéro et l'heure de départ du processus ; au démarrage, terminer seulement ceux dont l'heure de départ correspond encore (jamais un numéro réutilisé, jamais une session personnelle Claude Code ou Codex) et signaler tout échec. Voir section 8, point 2. | Test : processus Archipel simulé laissé vivant, Studio « redémarré », processus retrouvé et arrêté ; processus voisin et numéro réutilisé intacts ; Windows et Linux | avant 14.1 |
+| P1 | **Récupération et arrêt des processus orphelins après un plantage du Studio.** Enregistrer, pour chaque exécution, le numéro et l'heure de départ du processus ; au démarrage, terminer seulement ceux dont l'heure de départ correspond encore (jamais un numéro réutilisé, jamais une session personnelle Claude Code ou Codex) et signaler tout échec. Voir section 8, point 2. | Test : processus Archipel simulé laissé vivant, Studio « redémarré », processus retrouvé et arrêté ; processus voisin et numéro réutilisé intacts ; Windows et Linux | avant 14.1. **Statut (Phase 14.0) : implémenté, prouvé sous Windows (faux Studio tué brutalement, Chromium réel) ; tests Linux écrits, exécution en CI en attente du push autorisé. Voir section 10 et `docs/RAPPORT-PHASE-14-0.md`.** |
 | P2 | **Filtrage réseau indépendant de Chromium** : la sortie est contrôlée hors du navigateur (réseau Docker `internal`, proxy de sortie, liste blanche par hôte, IP publique après résolution, plafonds), jamais par le seul moteur. | Preuve d'évasion écrite avant le code réseau, exécutée en CI sur Linux dans le conteneur (SSRF après DNS, IPv6, redirections, rebinding, ports non standard) ; arrêt du jalon en cas d'échec | 14.1 à 14.3 |
 | P3 | **Raccordement du futur proxy à l'arrêt d'urgence** : l'arrêt ferme les connexions en cours, retire la liste blanche et refuse toute nouvelle connexion jusqu'à la reprise manuelle. Voir section 8, point 1. | Test : arrêt pendant un transfert ; plus aucun octet ensuite ; reprise manuelle seulement | 14.2 |
 | P4 | **Qualification du confinement Linux en conditions de production** : mêmes `pids_limit`, mémoire, `init`, AppArmor/seccomp, utilisateur non privilégié que la cible (VPS 4 Go / 2 vCPU), sans réglage global de l'hôte ; arrêt d'urgence et arbre de processus prouvés dans ce conteneur. | Rapport de qualification avec mesures sur la cible, banc `tools/browser-linux-attest.mjs` étendu | 14.3 et 14.5 |
@@ -178,3 +178,21 @@ La PR n° 25 est fusionnée dans `main` (commit `640cebd`). La navigation reste 
 **Ordre** : P1, puis P2 et P3 (le proxy est conçu avec son arrêt), puis P4 ; la première page publique (14.6) ne peut être demandée qu'après les quatre.
 
 **Feuille de route conservée (non bloquante)** : F7 identifiants du compte fictif (avant tout compte réel), F8 versions de base Node alignées et épinglées par empreinte (14.3), F9 proxy mort remplacé et lien vers l'exécution d'origine des souvenirs (14.2). Voir section 8 et `docs/REVUE-PR-25.md`, section 1 bis.
+
+## 10. Phase 14.0 — P1 : registre durable et récupération des processus orphelins (9 décembre 2026)
+
+**Statut : implémenté et prouvé sous Windows ; preuve Linux à obtenir par la CI après le push (non autorisé à ce stade).** Rapport : `docs/RAPPORT-PHASE-14-0.md`.
+
+| Élément | Résultat |
+| --- | --- |
+| Registre durable | `src/process-registry.js` : un fichier par exécution (`data/process-registry/<exécution>.json`), écriture atomique (fichier temporaire, fsync, copie de sauvegarde, renommage), somme de contrôle, quarantaine des fichiers corrompus. Aucun secret, jeton, cookie, environnement, ligne de commande ni contenu de prompt. |
+| Preuve de propriété | numéro + **heure réelle de départ** + nom du programme, relevés au lancement ; jamais le numéro seul. Doute = « non identifié », jamais terminé. |
+| Récupération | au démarrage, avant toute exécution : processus orphelins arrêtés (progressif puis forcé, borné), dossiers temporaires d'Archipel supprimés, exécutions interrompues closes, **aucune mission reprise d'elle-même**, arrêt d'urgence maintenu, orphelin récalcitrant = arrêt d'urgence. |
+| Interface | Comms Center, onglet Activité, section « Sécurité des exécutions » (propriétaire seulement). |
+| Tests | `test/process-recovery.test.js` (24) et `test/process-recovery-e2e.test.js` (1, Chromium réel) ; 14 tests d'arrêt d'urgence préservés ; suite complète 838/838 sous Windows avec Chromium. |
+
+**Conditions de passage à la Phase 14.1** (toutes à réunir) :
+1. CI Linux verte sur la branche `phase-14/navigation-reelle` avec les 25 nouveaux tests (dont l'arbre de processus réel et la récupération après un faux plantage) : **à obtenir après autorisation du push**.
+2. Validation du rapport `docs/RAPPORT-PHASE-14-0.md` par le propriétaire.
+3. Les limites listées au rapport (section « Risques restants ») acceptées ou traitées, notamment le suivi des processus d'un Studio dans un conteneur et la fenêtre de quelques centaines de millisecondes avant le relevé de l'identité.
+4. P2, P3 et P4 restent **obligatoires avant toute navigation réelle** ; 14.1 ne les remplace pas.

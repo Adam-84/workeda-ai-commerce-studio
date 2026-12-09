@@ -239,7 +239,7 @@ export function runClaude({ model, system, prompt, onText, onEvent, tools = [], 
       cwd = mkdtempSync(join(tmpdir(), 'archipel-run-'));
       child = spawn('claude', claudeArgs(model, system, { tools, mcp, isolation: isolation ?? (spawn === nodeSpawn ? isolationFlags() : undefined) }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: runnerEnv() });
     } catch (e) { if (cwd) try { rmSync(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* sans conséquence */ } return reject(new Error(explain(e.message))); }
-    try { onProcess?.(child.pid); } catch { /* observation défaillante : sans effet */ }
+    try { onProcess?.(child.pid, { cwd }); } catch { /* observation défaillante : sans effet */ }
     let buffer = '', streamed = '', result = null, stderr = '', settled = false, halting = false;
     const onAbort = () => {
       if (halting || settled) return;

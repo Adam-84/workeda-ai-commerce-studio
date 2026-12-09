@@ -899,13 +899,16 @@ export function createCommStore(db, { scenario = null, fictiveBrowser = false, e
     return { ok: problems.length === 0, problems, notes, journalFiles: files, journalError, tasks: get('SELECT COUNT(*) AS n FROM comm_tasks').n, messages: get('SELECT COUNT(*) AS n FROM comm_messages').n };
   };
   // Au démarrage : ce qui tournait quand le processus s'est arrêté n'a pas fini ; on le dit et on le reprend ou on l'échoue.
-  const recover = () => {
+  // autoResume : false → aucune tâche interrompue n'est remise en file d'elle-même (le propriétaire la relance). force : tâches dont l'exécution vient d'être close
+  // par la récupération des processus orphelins ; leur bail d'automatisation est révoqué même s'il courait encore.
+  const recover = ({ autoResume = true, force = [] } = {}) => {
     let n = 0;
-    for (const r of all("SELECT * FROM comm_runs WHERE state = 'running' AND device = ?", device)) { const taskLease = r.task_id ? get('SELECT automation_key,automation_lease FROM comm_tasks WHERE id=?', r.task_id) : null; if (taskLease?.automation_key && taskLease.automation_lease > now()) continue; endRun(r.id, { state: 'error', error: 'Interrompue par un arrêt du Studio.' }); n += 1; }
+    for (const r of all("SELECT * FROM comm_runs WHERE state = 'running' AND device = ?", device)) { const taskLease = r.task_id ? get('SELECT automation_key,automation_lease FROM comm_tasks WHERE id=?', r.task_id) : null; if (taskLease?.automation_key && taskLease.automation_lease > now() && !force.includes(r.task_id)) continue; endRun(r.id, { state: 'error', error: 'Interrompue par un arrêt du Studio.' }); n += 1; }
     for (const t of all("SELECT id, attempts, max_attempts, automation_key, automation_lease FROM comm_tasks WHERE state = 'running' AND device = ?", device)) {
-      if (t.automation_key && t.automation_lease > now()) continue;
+      if (t.automation_key && t.automation_lease > now() && !force.includes(t.id)) continue;
       if (t.automation_key) { interruptAutomation(t.id, 'Résultat incertain après interruption : décision humaine requise.'); continue; }
-      if (t.attempts < t.max_attempts) setTaskState(t.id, 'queued', 'Reprise après un arrêt du Studio.', { extra: { notBefore: now() } });
+      if (!autoResume) setTaskState(t.id, 'failed', 'Interrompue par un arrêt brutal du Studio. Aucune reprise automatique : reprise manuelle du propriétaire (« Relancer ») si vous le souhaitez.');
+      else if (t.attempts < t.max_attempts) setTaskState(t.id, 'queued', 'Reprise après un arrêt du Studio.', { extra: { notBefore: now() } });
       else setTaskState(t.id, 'failed', 'Interrompue par un arrêt du Studio (plus d’essai disponible).');
     }
     return n;

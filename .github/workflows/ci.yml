@@ -21,9 +21,9 @@ concurrency:
 
 env:
   # Plancher anti-régression silencieuse : un nombre de tests inférieur (suite tronquée, fichier ignoré) fait échouer la CI. À relever quand la suite grandit.
-  # Ignorés attendus sous Linux : 29 tests Chromium (sans E2E) + 2 tests DPAPI réservés à Windows. À CALIBRER au premier passage réel.
-  MIN_TESTS: '813'      # suite complète (Chromium non installé : 29 tests ignorés + 2 tests Windows)
-  MIN_TESTS_E2E: '55'   # les 9 fichiers qui pilotent Chromium (ARCHIPEL_BROWSER_E2E=1), tous attendus réussis
+  # Ignorés attendus sous Linux : 30 tests Chromium (sans E2E) + 2 tests DPAPI réservés à Windows. À CALIBRER au premier passage réel.
+  MIN_TESTS: '838'      # suite complète (Chromium non installé : 30 tests ignorés + 2 tests Windows)
+  MIN_TESTS_E2E: '56'   # les 10 fichiers qui pilotent Chromium (ARCHIPEL_BROWSER_E2E=1), tous attendus réussis
   NODE_ENV: test
 
 jobs:
@@ -67,7 +67,7 @@ jobs:
           echo "code=$?" >> "$GITHUB_OUTPUT"
       - name: Résumé et seuils
         if: always()
-        run: node .github/scripts/ci-summary.mjs "$RUNNER_TEMP/junit-node.xml" "Node.js (sans Chromium)" --min-tests "$MIN_TESTS" --expect-skipped-max 31 --code "${{ steps.tests.outputs.code }}" >> "$GITHUB_STEP_SUMMARY"
+        run: node .github/scripts/ci-summary.mjs "$RUNNER_TEMP/junit-node.xml" "Node.js (sans Chromium)" --min-tests "$MIN_TESTS" --expect-skipped-max 32 --code "${{ steps.tests.outputs.code }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Vérifier qu'aucun modèle n'a été appelé
         if: always()
         run: |
@@ -117,7 +117,7 @@ jobs:
         run: |
           set +e
           node --test --test-reporter=spec --test-reporter-destination=stdout \
-                      --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/junit-e2e.xml" \n                      test/browser-access.test.js test/browser-accounts.test.js test/browser-bridge-e2e.test.js test/browser-chain-e2e.test.js \n                      test/browser-engine.test.js test/browser-liveview.test.js test/browser-pool-bridge.test.js test/browser-pool.test.js test/browser-workflows.test.js
+                      --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/junit-e2e.xml" \n                      test/browser-access.test.js test/browser-accounts.test.js test/browser-bridge-e2e.test.js test/browser-chain-e2e.test.js \n                      test/browser-engine.test.js test/browser-liveview.test.js test/browser-pool-bridge.test.js test/browser-pool.test.js test/browser-workflows.test.js test/process-recovery-e2e.test.js
           echo "code=$?" >> "$GITHUB_OUTPUT"
       - name: Résumé et seuils (aucun test ignoré toléré)
         if: always()

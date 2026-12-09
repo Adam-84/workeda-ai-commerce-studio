@@ -89,7 +89,7 @@ async function rssBytes(pids) {
 }
 
 // Server-owned profiles and volatile queue. A server restart invalidates all tickets.
-export function createBrowserManager({ profiles, browserChannel, profileStore, idleMs = 300_000, lifetimeMs = 900_000, queueMs = 300_000, now = Date.now, authorizeRun: initialAuthority = () => false, limits = {}, launcher = launchSandbox, pool = {} }) {
+export function createBrowserManager({ profiles, browserChannel, profileStore, idleMs = 300_000, lifetimeMs = 900_000, queueMs = 300_000, now = Date.now, authorizeRun: initialAuthority = () => false, limits = {}, launcher = launchSandbox, pool = {}, processObserver = null }) {
   let authorizeRun = initialAuthority; // le Bridge installe l'autorité d'exécution après la création du moteur
   const rate = { operations: limits.operations ?? 90, frames: limits.frames ?? 120, bytes: limits.bytes ?? 12 * 1024 * 1024, observations: limits.observations ?? 300 };
   const { readMemory = readAvailableMb, hardMaxSessions = HARD_MAX_SESSIONS, ...poolSettings } = pool;
@@ -160,10 +160,30 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
     };
   }
 
+  // Suivi durable (Phase 14.0, P1) : le numéro du processus principal de Chromium est enregistré pour que le Studio suivant puisse l'arrêter s'il plante.
+  // Meilleur effort : une panne de ce suivi ne bloque jamais un navigateur.
+  async function observe(server, mode) {
+    if (!processObserver || !server?.browser?.newBrowserCDPSession) return server;
+    try {
+      const cdp = await server.browser.newBrowserCDPSession();
+      try {
+        const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
+        const pid = processInfo.find(info => info.type === 'browser')?.id;
+        if (Number.isSafeInteger(pid) && pid > 0) {
+          await processObserver.opened({ pid, mode });
+          const kill = server.kill;
+          server.kill = async (...args) => { try { return await kill(...args); } finally { void Promise.resolve(processObserver.closed?.(pid)).catch(() => {}); } };
+          server.browser.once?.('disconnected', () => void Promise.resolve(processObserver.closed?.(pid)).catch(() => {}));
+        }
+      } finally { await cdp.detach().catch(() => {}); }
+    } catch { /* suivi indisponible */ }
+    return server;
+  }
+
   // ---- Chromium partagé (mode mutualisé) -------------------------------------------------------------------------------------------------------
   function startHost() {
     const created = { sessions: new Set(), dead: false, idleTimer: null, server: null, startedAt: Date.now(), launchMs: null };
-    created.ready = launcher(browserChannel).then(server => {
+    created.ready = launcher(browserChannel).then(server => observe(server, 'pooled')).then(server => {
       created.server = server;
       created.launchMs = Date.now() - created.startedAt;
       if (created.dead) { void server.kill().catch(() => {}); throw invalid('Chromium partagé arrêté pendant son démarrage.', 503); }
@@ -272,7 +292,7 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
       if (session.state !== 'starting') return;
       session.browser = h.server.browser;
     } else {
-      session.server = await launcher(browserChannel);
+      session.server = await observe(await launcher(browserChannel), 'isolated');
       if (session.state !== 'starting') return;
       session.browser = session.server.browser;
     }
