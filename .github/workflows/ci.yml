@@ -22,7 +22,7 @@ concurrency:
 env:
   # Plancher anti-régression silencieuse : un nombre de tests inférieur (suite tronquée, fichier ignoré) fait échouer la CI. À relever quand la suite grandit.
   # Ignorés attendus sous Linux : 30 tests Chromium (sans E2E) + 2 tests DPAPI réservés à Windows. À CALIBRER au premier passage réel.
-  MIN_TESTS: '891'      # suite complète (Chromium non installé : 30 tests ignorés + 2 tests Windows)
+  MIN_TESTS: '963'      # suite complète (Chromium non installé : 30 tests ignorés + 2 tests Windows)
   MIN_TESTS_E2E: '56'   # les 10 fichiers qui pilotent Chromium (ARCHIPEL_BROWSER_E2E=1), tous attendus réussis
   NODE_ENV: test
 

@@ -292,8 +292,8 @@ export function commCenter({ ui, agents = [], departments = [], missions = [], p
       view.residual.length > 0 && h('p', { class: 'err' }, 'Processus à vérifier à la main : ' + view.residual.map((r) => (r.name ?? 'processus') + ' n° ' + r.pid).join(', ') + '.'),
       view.unidentified.length > 0 && h('p', { class: 'note' }, 'Processus non identifiés (laissés intacts) : ' + view.unidentified.map((r) => (r.name ?? 'processus') + ' n° ' + r.pid).join(', ') + '.'),
       status && h('div', { class: 'row' },
-        status.halted
-          ? [confirmBtn('Reprendre le travail des agents…', 'Confirmer la reprise', run('/api/comm/emergency-resume', { confirm: true }, 'Reprise confirmée')),
+        status.halted || status.egressResumeRequired
+          ? [confirmBtn(status.halted ? 'Reprendre le travail des agents…' : 'Reprendre la sortie réseau…', 'Confirmer la reprise', run('/api/comm/emergency-resume', { confirm: true }, 'Reprise confirmée')),
             (view.residual.length > 0 || (status.report?.residual ?? []).length > 0) && confirmBtn('Reprendre en reconnaissant les processus restants…', 'Je les ai vérifiés : confirmer', run('/api/comm/emergency-resume', { confirm: true, acknowledgeResidual: true }, 'Reprise confirmée (processus restants reconnus)'))]
           : confirmBtn('Arrêt d’urgence…', 'Confirmer l’arrêt de tous les agents', run('/api/comm/emergency-stop', { reason: 'Arrêt demandé depuis le Comms Center' }, 'Arrêt d’urgence effectué'), 'danger')),
       out, err);

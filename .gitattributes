@@ -1,0 +1,3 @@
+# Les scripts exécutés dans les conteneurs doivent garder des fins de ligne LF (un « #!/bin/sh » ne démarre pas).
+*.sh text eol=lf
+deploy/egress/*.json text eol=lf

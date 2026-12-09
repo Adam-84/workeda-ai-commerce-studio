@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "phase": "14.3",
+  "note": "Plantage brutal (SIGKILL) du Studio a chaque etape du lancement, vrai /proc Linux (conteneur Docker sans reseau).",
+  "steps": {
+    "a": "apres l intention, avant la creation du processus",
+    "b": "apres la creation, avant l inscription du numero",
+    "c": "apres l inscription du numero"
+  },
+  "results": [
+    {
+      "step": "a",
+      "crashedBySignal": "SIGKILL",
+      "targetAliveBeforeRecovery": null,
+      "targetAliveAfterRecovery": null,
+      "terminated": 0,
+      "unidentified": 0,
+      "entriesLeft": 0,
+      "complete": true
+    },
+    {
+      "step": "b",
+      "crashedBySignal": "SIGKILL",
+      "targetAliveBeforeRecovery": true,
+      "targetAliveAfterRecovery": false,
+      "terminated": 1,
+      "unidentified": 0,
+      "entriesLeft": 0,
+      "complete": true
+    },
+    {
+      "step": "c",
+      "crashedBySignal": "SIGKILL",
+      "targetAliveBeforeRecovery": true,
+      "targetAliveAfterRecovery": false,
+      "terminated": 1,
+      "unidentified": 0,
+      "entriesLeft": 0,
+      "complete": true
+    }
+  ]
+}

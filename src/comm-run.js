@@ -68,7 +68,9 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
   if (halted || stopStateUnknown) egressProxy?.halt?.(halted ? 'arrêt d’urgence conservé après le redémarrage' : 'état d’arrêt invérifiable');
   const newGate = () => { const gate = { epoch, signal: controller.signal }; gate.dead = () => halted || gate.epoch !== epoch; return gate; };
   // ctx : identité de l'exécution (tâche, agent, mission) ; extra : dossiers temporaires créés pour elle. Le registre durable ne reçoit que ces champs (aucun secret).
-  const trackPid = (runId, pid, ctx = null, extra = null) => { if (ctx && processRegistry && runId && Number.isInteger(pid)) { try { void Promise.resolve(processRegistry.register({ runId, pid, ...ctx, dirs: [...(extra?.dirs ?? []), ...(extra?.cwd ? [extra.cwd] : [])].filter(Boolean) })).catch(() => {}); } catch { /* le suivi durable ne bloque jamais une exécution */ } } if (!runId || !Number.isInteger(pid)) return; const info = runInfo.get(runId) ?? { pids: [], report: null }; if (!info.pids.includes(pid)) info.pids.push(pid); runInfo.set(runId, info); if (runInfo.size > 200) runInfo.delete(runInfo.keys().next().value); };
+  // Intention de lancement durable (C1), écrite avant la création du processus de l'agent ; refus = pas de lancement.
+  const intentFor = (runId, ctx) => () => { if (!processRegistry?.intend) return { ok: true }; const r = processRegistry.intend({ kind: ctx.kind, runId, agentId: ctx.agentId, missionId: ctx.missionId }); return r.ok ? { ok: true, env: r.env, launchId: r.launchId, abandon: () => processRegistry.abandonIntent(r.launchId) } : { ok: false, reason: r.reason }; };
+  const trackPid = (runId, pid, ctx = null, extra = null) => { if (ctx && processRegistry && runId && Number.isInteger(pid)) { try { void Promise.resolve(processRegistry.register({ runId, pid, ...ctx, ...(extra?.launchId ? { launchId: extra.launchId } : {}), dirs: [...(extra?.dirs ?? []), ...(extra?.cwd ? [extra.cwd] : [])].filter(Boolean) })).catch(() => {}); } catch { /* le suivi durable ne bloque jamais une exécution */ } } if (!runId || !Number.isInteger(pid)) return; const info = runInfo.get(runId) ?? { pids: [], report: null }; if (!info.pids.includes(pid)) info.pids.push(pid); runInfo.set(runId, info); if (runInfo.size > 200) runInfo.delete(runInfo.keys().next().value); };
   const bounded = (promise, ms) => { let t; return Promise.race([promise, new Promise((_, reject) => { t = setTimeout(() => reject(new Error('délai dépassé')), ms); t.unref?.(); })]).finally(() => clearTimeout(t)); };
 
   const profileOf = (agentId) => { const slug = comm.slugOf(agentId); return slug ? profiles().find((p) => p.slug === slug) ?? null : null; };
@@ -103,7 +105,9 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
 
   // État de sécurité SANS le proxy (la porte de sortie lit cet état : l'inclure créerait une boucle). Le proxy reçoit sa porte ici, une seule fois.
   const baseStatus = () => ({ halted, stopping: Boolean(stopping), lateDiscarded, report: lastStop, recovering: Boolean(recovering), recovery: lastRecovery, tracking: processRegistry?.status?.() ?? null, resume: halted ? 'Reprise manuelle du propriétaire requise (confirmation explicite).' : null });
-  const stopStatus = () => ({ ...baseStatus(), egress: egressProxy?.status?.() ?? null });
+  // Un proxy de sortie INDÉPENDANT peut être en arrêt persistant (bail perdu, Studio relancé) sans que le Studio soit en arrêt d'urgence : la reprise du propriétaire reste exigée.
+  const egressHalted = () => egressProxy?.status?.()?.halted === true;
+  const stopStatus = () => ({ ...baseStatus(), egress: egressProxy?.status?.() ?? null, egressResumeRequired: !halted && egressHalted() });
   egressProxy?.bindGate?.(() => egressGate(baseStatus()));
 
   // --- récupération après un plantage du Studio (Phase 14.0, P1) --------------------------------------------------------------------------------
@@ -130,7 +134,8 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     const started = Date.now(), repeat = halted && Boolean(lastStop) && !lastStop.persisted, errors = [...(seed.errors ?? [])];
     halted = true;
     try { comm.setMeta?.(STOP_FLAG, JSON.stringify({ at: new Date().toISOString(), reason })); } catch (e) { errors.push(`indicateur durable d’arrêt non enregistré : ${short(e.message, 120)}`); }
-    const egress = egressProxy ? egressProxy.halt(reason) : null; // 0. la sortie réseau est coupée EN PREMIER : connexions fermées, autorisations révoquées, résolutions annulées (prérequis P3)
+    const egressHandle = egressProxy ? egressProxy.halt(reason) : null; // 0. la sortie réseau est coupée EN PREMIER : connexions fermées, autorisations révoquées, résolutions annulées (prérequis P3)
+    const egress = egressHandle ? { ...egressHandle, confirmed: undefined } : null;
     controller.abort(); // 1. plus aucune nouvelle exécution ; les runners reçoivent l'ordre d'arrêt progressif puis forcé
     const mine = [...active.entries()].map(([key, entry]) => ({ key, ...entry }));
     // 2. missions en attente annulées (une tâche en cours est annulée par son exécution interrompue, ci-dessous)
@@ -144,6 +149,12 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
     const settled = bounded(Promise.allSettled([...inflight]), stopBound).catch(() => {});
     await Promise.all([bridgeStop, settled]);
     browser.remaining = browserBridge?.status?.().length ?? 0;
+    // Proxy indépendant : l'ordre d'arrêt est confirmé (attente bornée) ; sinon l'arrêt reste effectif à l'expiration du bail (15 s au plus), et le rapport le dit sans le cacher.
+    if (egressHandle?.confirmed) {
+      const confirmation = await bounded(egressHandle.confirmed, stopBound).catch(() => null);
+      if (egress) egress.confirmation = confirmation ?? { ok: false, reason: 'confirmation non reçue dans le délai' };
+      if (!confirmation?.ok) errors.push(`Proxy de sortie indépendant : arrêt non confirmé (${short(confirmation?.reason ?? 'aucune réponse', 120)}) ; il se ferme de lui-même à l’expiration du bail.`);
+    }
     if (browser.error) errors.push(browser.error);
     if (browser.remaining) errors.push(`${browser.remaining} session(s) navigateur encore ouverte(s) après l’arrêt.`);
     // 4. bilan par exécution ; un runner muet est déclaré, jamais supposé arrêté
@@ -178,8 +189,9 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
   // Reprise : uniquement sur confirmation explicite du propriétaire, jamais d'elle-même (ni par pump(), start(), une réponse ou une délégation).
   function resume({ confirm, acknowledgeResidual } = {}) {
     if (confirm !== true) throw bad('Reprise refusée : la confirmation explicite du propriétaire est requise.', 403);
-    if (!halted) throw bad('Aucun arrêt d’urgence en cours.', 409);
+    if (!halted && !egressHalted()) throw bad('Aucun arrêt d’urgence en cours.', 409);
     if (stopping) throw bad('Arrêt en cours : attendez sa fin avant de reprendre.', 409);
+    if (!halted) { egressProxy?.resume?.(); return stopStatus(); } // seul le proxy indépendant est en arrêt persistant : la confirmation du propriétaire le reprend, rien d'autre ne change
     const left = (lastStop?.persisted ? [] : lastStop?.residual ?? []).filter((r) => (r.pid === null ? true : alive(r.pid)));
     if (left.length && acknowledgeResidual !== true) throw bad(`Reprise refusée : ${left.length} processus de l’arrêt précédent ne sont pas confirmés arrêtés. Vérifiez-les, puis confirmez en le reconnaissant explicitement.`, 409, { residual: left });
     browserBridge?.resume?.();
@@ -310,7 +322,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
           mcp = { config, allowed: TOOL_NAMES.map(mcpName) };
         }
         if (gate.dead()) throw haltedError({ pid: null, pids: [], graceful: true, forced: [], residual: [], errors: [], stopped: true, notStarted: true });
-        text = await runner({ model: engine.model, system: built.system, prompt: built.prompt, tools: built.web, ...(mcp ? { mcp } : {}), onEvent: seen.feed, timeoutMs: built.web.length || built.browser ? LIMITS.webTimeoutMs : LIMITS.taskTimeoutMs, signal: gate.signal, stop: timings, onProcess: (pid, info) => trackPid(run.id, pid, { kind: 'task', taskId: task.id, agentId, missionId: task.missionId }, { cwd: info?.cwd, dirs: [browserDir] }) });
+        text = await runner({ model: engine.model, system: built.system, prompt: built.prompt, tools: built.web, ...(mcp ? { mcp } : {}), onEvent: seen.feed, timeoutMs: built.web.length || built.browser ? LIMITS.webTimeoutMs : LIMITS.taskTimeoutMs, signal: gate.signal, stop: timings, beforeSpawn: intentFor(run.id, { kind: 'task', agentId, missionId: task.missionId }), onProcess: (pid, info) => trackPid(run.id, pid, { kind: 'task', taskId: task.id, agentId, missionId: task.missionId }, { cwd: info?.cwd, dirs: [browserDir], launchId: info?.launchId }) });
       } catch (e) { await closeBrowser(); return e?.halted || gate.dead() ? haltTask(task, run, e, { inbox, observed: seen.state }) : fail(task, run, e, inbox, seen.state); }
       await closeBrowser();
       // Un résultat arrivé après l'ordre d'arrêt (ou après une reprise) est écarté : ni Comms, ni Memory, ni délégation.
@@ -435,7 +447,7 @@ export function createOrchestrator({ studio, profiles = () => [], runner = realC
       try {
         const memoryText = scrubContacts(memoryFor(participants(t), { missionId: t.missionId, query: msgsSafe.slice(-3).map((m) => m.body).join(' ') }));
         const prompt = replyPrompt({ agentName: a.name, title: privateMission(t.missionId) ? 'Sous-mission issue des intégrations' : t.title, memoryText, thread: msgsSafe.map((m) => ({ sender: m.senderType === 'user' ? 'user' : 'agent', who: m.senderAgentId ? comm.nameOf(m.senderAgentId) : 'Propriétaire', at: m.createdAt, body: m.body })) });
-        const text = await runner({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId), { fictive }), prompt: scrubContacts(prompt), tools: [], onEvent: seen.feed, timeoutMs: LIMITS.plainTimeoutMs, signal: gate.signal, stop: timings, onProcess: (pid, info) => trackPid(run.id, pid, { kind: 'reply', agentId, missionId: t.missionId }, { cwd: info?.cwd }) });
+        const text = await runner({ model: engine.model, system: systemPrompt(profile, studio.getInstructions(agentId), { fictive }), prompt: scrubContacts(prompt), tools: [], onEvent: seen.feed, timeoutMs: LIMITS.plainTimeoutMs, signal: gate.signal, stop: timings, beforeSpawn: intentFor(run.id, { kind: 'reply', agentId, missionId: t.missionId }), onProcess: (pid, info) => trackPid(run.id, pid, { kind: 'reply', agentId, missionId: t.missionId }, { cwd: info?.cwd, launchId: info?.launchId }) });
         if (gate.dead()) throw Object.assign(new Error('Résultat tardif écarté.'), { halted: true, late: true });
         const ended = comm.endRun(run.id, { state: 'done', costUsd: seen.state.cost, usage: seen.state.usage, models: seen.state.models, quota: seen.state.quota });
         comm.postMessage(threadId, { kind: 'message', body: short(String(text).trim(), LIMITS.body), replyTo: msgs.at(-1)?.id ?? null }, { type: 'agent', agentId, runId: ended.id });

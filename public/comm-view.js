@@ -114,7 +114,8 @@ export function safetyLines(status) {
   const reason = status.report?.reason ? ` (${status.report.reason})` : '';
   const state = status.recovering ? { tone: 'note', text: 'Récupération après un plantage en cours : aucune exécution ne démarre avant sa fin.' }
     : status.halted ? { tone: 'err', text: `Arrêt d’urgence ACTIF${reason} : aucune exécution ne démarre. Reprise manuelle du propriétaire requise.` }
-      : { tone: 'ok', text: 'Aucun arrêt d’urgence : les agents peuvent travailler.' };
+      : status.egressResumeRequired ? { tone: 'err', text: 'La sortie réseau est en arrêt persistant (bail perdu ou Studio relancé) : elle ne se rouvre pas toute seule. Reprise explicite du propriétaire requise ; les agents continuent de travailler sans réseau.' }
+        : { tone: 'ok', text: 'Aucun arrêt d’urgence : les agents peuvent travailler.' };
   const items = [], problems = [];
   if (r && !r.error) {
     const n = (r.interrupted ?? []).length;

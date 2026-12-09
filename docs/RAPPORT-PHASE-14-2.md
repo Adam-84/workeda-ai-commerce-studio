@@ -1,6 +1,6 @@
 # Phase 14.2 — Proxy de sortie sécurisé (niveau L2)
 
-Rapport du 9 décembre 2026. Branche `phase-14/navigation-reelle`, après la validation par le propriétaire du rapport 14.1 et des décisions D1 à D8. **Le commit de documentation `13d251d` a été poussé (sans force push) ; aucun code de la 14.2 n'est poussé, aucune PR, aucune fusion.** Aucun accès Internet réel par les agents, aucun appel à un modèle, aucun achat, aucun déploiement, aucun compte privé, aucune modification Shopify. PAL MCP et le runner autonome Codex restent désactivés ; mode isolé par défaut ; deux navigateurs simultanés au plus.
+Rapport du 9 décembre 2026. Branche `phase-14/navigation-reelle`, après la validation par le propriétaire du rapport 14.1 et des décisions D1 à D8. **Le commit de documentation `13d251d` a été poussé (sans force push) ; aucun code de la 14.2 n'est poussé, aucune PR, aucune fusion.** *(Correction faite pendant la 14.3 : cette phrase décrivait l'état au moment de la rédaction. Depuis, sur autorisation explicite du propriétaire, le code 14.2 a été poussé — commit `3eb8388` sur `phase-14/navigation-reelle`, sans force push — et la CI lancée à la main est **verte** (exécution `48330333278`). Toujours aucune PR ni fusion.)* Aucun accès Internet réel par les agents, aucun appel à un modèle, aucun achat, aucun déploiement, aucun compte privé, aucune modification Shopify. PAL MCP et le runner autonome Codex restent désactivés ; mode isolé par défaut ; deux navigateurs simultanés au plus.
 
 **Le proxy reste désactivé pour la navigation externe.** Il est *créé* par `src/server.js` avec une liste blanche vide et un résolveur qui échoue, mais il n'est **jamais démarré** : il n'écoute sur aucun port. Les conditions P2, P3, P4 et C1 à C4 ne sont pas intégralement satisfaites (section 8).
 
@@ -193,7 +193,7 @@ Deux fenêtres restent ouvertes : (a) entre le lancement de Chromium et la lectu
 3. Choix du déploiement du proxy : dans le Studio (état actuel) ou processus indépendant.
 4. Qui fournit le serveur DNS désigné (adresse IP) pour le VPS.
 5. Accord sur les plafonds (D12) pour un VPS de 4 Go / 2 vCPU.
-6. Autorisation explicite de pousser le code 14.2 (rien n'est poussé) et de lancer la CI à la main.
+6. ~~Autorisation explicite de pousser le code 14.2 (rien n'est poussé) et de lancer la CI à la main.~~ **Fait pendant la 14.3** : autorisation donnée, code poussé (`3eb8388`), CI Linux verte (exécution `48330333278`) ; aucune PR, aucune fusion.
 
 ## 11. Fichiers
 

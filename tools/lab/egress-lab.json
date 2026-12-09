@@ -1,0 +1,5 @@
+{
+  "allowlist": ["example.com", "slow.example.com", "trunc.example.com", "private.example.com", "mixed.example.com", "drop.example.com", "fail.example.com", "blackhole.example.com"],
+  "dnsServers": ["93.184.216.53"],
+  "profile": "vps-4g-2cpu"
+}

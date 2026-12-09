@@ -1,5 +1,5 @@
 # Record the resolved image digest when preparing a release; override with node:...@sha256:... for immutable rebuilds.
-ARG NODE_IMAGE=node:24.13.1-bookworm-slim
+ARG NODE_IMAGE=node:24.22.1-bookworm-slim
 FROM ${NODE_IMAGE}
 ENV NODE_ENV=production
 WORKDIR /app

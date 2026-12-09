@@ -1,0 +1,5 @@
+{
+  "allowlist": [],
+  "dnsServers": ["192.0.2.53"],
+  "profile": "vps-4g-2cpu"
+}

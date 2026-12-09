@@ -23,6 +23,18 @@ export const LIMITS = Object.freeze({
   headerBytes: 8192, journal: 300
 });
 
+// Les valeurs de LIMITS sont les MAXIMA du moteur : un profil (ex. VPS 4 Go / 2 vCPU) ne peut que les resserrer. Une valeur absente, non numérique, nulle, négative ou plus grande que le maximum
+// est ramenée au maximum du moteur (jamais au-dessus) ; aucun réglage ne peut donc affaiblir un plafond.
+export function clampLimits(requested = {}) {
+  const out = { ...LIMITS };
+  for (const key of Object.keys(LIMITS)) {
+    const wanted = requested?.[key];
+    if (Number.isFinite(wanted) && wanted > 0 && wanted < LIMITS[key]) out[key] = Math.floor(wanted) || LIMITS[key];
+  }
+  if (out.grantTtlMs > out.maxGrantTtlMs) out.grantTtlMs = out.maxGrantTtlMs;
+  return out;
+}
+
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const GRANT_ID = /^[0-9a-f]{18}$/;
 const sha = (text) => createHash('sha256').update(text).digest();
@@ -31,7 +43,7 @@ const noLookup = (_host, _options, callback) => callback(Object.assign(new Error
 const text = (value) => String(value ?? '').slice(0, 120);
 
 // Transport de production : connexion TCP vers l'adresse validée, rien d'autre. Aucun DNS (le nom n'est jamais transmis), aucune autre destination.
-function dialPinned({ address, family, port }) {
+export function dialPinned({ address, family, port }) {
   return new Promise((resolve, reject) => {
     const upstream = net.connect({ host: address, port, family, lookup: noLookup });
     upstream.once('connect', () => { upstream.removeListener('error', reject); resolve(upstream); });
@@ -41,7 +53,7 @@ function dialPinned({ address, family, port }) {
 
 export function createEgressProxy({ policy, gate = null, resolver = null, registrar = null, onStop = null, ipv6 = false, limits = {}, dial = dialPinned, now = Date.now } = {}) {
   if (!policy || typeof policy.decideAuthority !== 'function') throw new TypeError('Le proxy de sortie exige une politique de sortie (src/egress-policy.js).');
-  const cap = { ...LIMITS, ...limits };
+  const cap = clampLimits(limits);
   // Porte fermée tant qu'elle n'est pas fournie : un proxy sans porte ne laisse rien passer.
   let gateFn = gate;
   const gateState = () => { try { const g = gateFn ? gateFn() : null; return g?.open === true ? { open: true, reasons: [] } : { open: false, reasons: Array.isArray(g?.reasons) && g.reasons.length ? g.reasons.slice(0, 12) : ['gate_not_configured'] }; } catch { return { open: false, reasons: ['gate_error'] }; } };
@@ -109,10 +121,15 @@ export function createEgressProxy({ policy, gate = null, resolver = null, regist
   const revokeAll = () => revokeWhere(() => true, 'revoked');
 
   // ---- tunnel ---------------------------------------------------------------------------------------------------------------------------------------------
+  // Coupure décidée pour la SÉCURITÉ (arrêt d'urgence, révocation, porte fermée, autorisation expirée) : ABORTIVE (RST). Un simple close() laisse le noyau VIDER ses files d'envoi après l'arrêt
+  // (laboratoire L3, E16 : ~12 Mio encore livrés pendant 12 s) ; le RST les jette. Les fins normales (pair fermé, plafond d'octets, inactivité) restent gracieuses.
+  const ABORTIVE = new Set(['emergency_stop', 'revoked', 'gate_closed', 'expired']);
+  const abortSocket = (s) => { try { if (!s.destroyed && typeof s.resetAndDestroy === 'function') s.resetAndDestroy(); else s.destroy(); } catch { try { s.destroy(); } catch { /* déjà détruit */ } } };
   function closeTunnel(t, reason) {
     if (t.closed) return;
     t.closed = true; tunnels.delete(t); t.grant.active -= 1;
-    clearTimeout(t.timer); t.client.destroy(); t.upstream.destroy();
+    clearTimeout(t.timer);
+    if (ABORTIVE.has(reason)) { abortSocket(t.client); abortSocket(t.upstream); } else { t.client.destroy(); t.upstream.destroy(); }
     bump(closedBy, reason);
     record({ outcome: 'closed', reason, grant: t.grant.id, host: t.host, port: t.port, up: t.up, down: t.down, ms: now() - t.started });
     if (t.grant.revoked && t.grant.active === 0) forget(t.grant);
@@ -206,7 +223,7 @@ export function createEgressProxy({ policy, gate = null, resolver = null, regist
     state = 'closed'; halted = true; haltedAt = now(); haltReason = text(reason); epoch += 1;
     const report = { tunnels: tunnels.size, pending: pending.size, grants: grants.size };
     for (const g of grants.values()) g.revoked = true;
-    for (const c of pending) { c.aborted = true; c.abort?.(); c.client.destroy(); }
+    for (const c of pending) { c.aborted = true; c.abort?.(); abortSocket(c.client); }
     for (const t of [...tunnels]) closeTunnel(t, 'emergency_stop');
     grants.clear();
     try { resolver?.cancel?.(); } catch { /* le résolveur sera revalidé de toute façon */ }

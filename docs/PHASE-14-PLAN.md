@@ -246,3 +246,22 @@ Le propriétaire a validé les résultats de la Phase 14.1 et les décisions de 
 | C4 confinement du conteneur de production | non commencé |
 
 Règle permanente : **ne jamais arrêter un processus dont la propriété ne peut pas être démontrée.** Inchangée.
+
+### 12 ter. État du jalon 14.3 (isolation réseau Docker, niveau L3) — 9 décembre 2026
+
+**Livré et prouvé en laboratoire Docker local** (rapport : `docs/RAPPORT-PHASE-14-3.md`). Trois services distincts, pare-feu nftables indépendant de Chromium, canal de contrôle à bail borné, arrêt d'urgence distribué, intentions de lancement durables. Laboratoire L3 : **24/24 cas conformes** (E1–E20, I26, variantes). Suites : 963 tests, 933 réussis + 30 ignorés sans Chromium, 963/963 avec Chromium réel. Deux défauts réels trouvés par les épreuves et corrigés : octets TCP encore émis après l'arrêt d'urgence (coupure abortive, contrôle négatif prouvé) et processus renommé non reconnu par C1. F8 : versions alignées sur 24.22.1, empreinte relevée, épinglage préparé non appliqué.
+
+| Condition | État après 14.3 |
+| --- | --- |
+| P1 | fait, preuve avec vrai /proc |
+| P2 | L1–L3 prouvés en laboratoire ; non actif en production |
+| P3 | prouvé (distribué) ; à rejouer sur la cible |
+| P4 | non qualifié (14.5) |
+| C1 | prouvée (trois étapes de plantage, conteneur Linux réel) |
+| C2 | prouvée (trois couches) |
+| C3 | prouvée (bail expiré, Studio perdu, redémarrage) |
+| C4 | non démontré en production (14.5) |
+| L1–L3 | prouvés |
+| L4 | **NON validé** (qualification de production et banc 4 Go / 2 vCPU requis) |
+
+Prochaine étape : contre-audit indépendant par Codex, puis validation du propriétaire. **Phase 14.4 non commencée.**

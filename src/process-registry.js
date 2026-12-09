@@ -18,10 +18,12 @@ import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, re
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { STOP_TIMINGS, descendantsIn, isAlive, processTable, protectedPid, signalPid } from './process-control.js';
+import { LAUNCH_ARG, LAUNCH_ENV, hasLaunchEnv, ownPerimeter, proveLaunch, readProofs, startMsOf } from './process-identity.js';
 
 const SCHEMA = 1;
-const KINDS = new Set(['task', 'reply', 'chromium', 'proxy']);
-const STATES = new Set(['running', 'residual']);
+const KINDS = new Set(['task', 'reply', 'chromium', 'proxy', 'sandbox']);
+const STATES = new Set(['running', 'residual', 'intent']);
+const LAUNCH_ID = /^[0-9a-f]{16,32}$/;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const ARCHIPEL_DIR = /^archipel-(run|mcp)-[A-Za-z0-9_-]{4,16}$/; // dossiers temporaires créés par Archipel (cwd d'une exécution, configuration MCP)
 const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
@@ -34,17 +36,24 @@ function readBoot() {
   try { return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || null; } catch { return null; } // Linux ; ailleurs, les heures de départ absolues suffisent
 }
 
-function validProc(p) { return p && typeof p === 'object' && pidOf(p.pid) && (p.start === null || typeof p.start === 'string') && (p.name === null || typeof p.name === 'string'); }
+function validProc(p) { return p && typeof p === 'object' && pidOf(p.pid) && (p.start === null || typeof p.start === 'string') && (p.name === null || typeof p.name === 'string') && (p.beacon === undefined || p.beacon === null || LAUNCH_ID.test(String(p.beacon))); }
+// Une intention de lancement (état « intent ») et une entrée distante (service dans un autre conteneur) n'ont PAS de numéro de processus local : `root.pid` y est nul, ce qui interdit
+// toute confusion avec un processus de cette machine.
+const validRoot = (e) => (e.state === 'intent' || e.remote ? Boolean(e.root) && e.root.pid === null : validProc(e.root));
+const validIntent = (i) => Boolean(i) && typeof i === 'object' && LAUNCH_ID.test(String(i.launchId)) && Number.isFinite(i.intentAt) && (i.uid === null || typeof i.uid === 'string') && Boolean(i.perimeter) && typeof i.perimeter === 'object';
 function validEntry(e, expectedId) {
   return Boolean(e) && typeof e === 'object' && e.v === SCHEMA && e.id === expectedId && SAFE_ID.test(e.id) && KINDS.has(e.kind) && STATES.has(e.state)
-    && validProc(e.root) && Array.isArray(e.descendants) && e.descendants.length <= 500 && e.descendants.every(validProc)
+    && (e.state !== 'intent' || validIntent(e.intent)) && (!e.remote || (typeof e.remote === 'object' && e.state === 'running'))
+    && validRoot(e) && Array.isArray(e.descendants) && e.descendants.length <= 500 && e.descendants.every(validProc)
     && e.studio && pidOf(e.studio.pid) && (e.studio.start === null || typeof e.studio.start === 'string')
     && Array.isArray(e.dirs) && e.dirs.every((d) => typeof d === 'string') && typeof e.checksum === 'string' && e.checksum === checksum(e);
 }
 
 export function createProcessRegistry({
   dir, table = processTable, alive = (pid) => isAlive(pid), signal: injectedSignal = null,
-  identity = null, boot = undefined, tmpRoot = tmpdir(), refreshMs = 10_000, stop = {}, rename = renameSync, now = () => new Date(), finishWaitMs = 5000
+  identity = null, boot = undefined, tmpRoot = tmpdir(), refreshMs = 10_000, stop = {}, rename = renameSync, now = () => new Date(), finishWaitMs = 5000,
+  // Preuves du noyau (Linux : /proc). Injectable pour les tests ; hors Linux, aucune preuve n'est possible et un lancement non abouti reste « non identifié » (jamais terminé).
+  kernel = { supported: process.platform === 'linux', proofs: (pid) => readProofs(pid), envHas: (pid, id) => hasLaunchEnv(pid, id), startMs: (ticks) => startMsOf(ticks), own: () => ownPerimeter() }
 } = {}) {
   if (!dir) throw new Error('Dossier du registre requis.');
   const timings = { ...STOP_TIMINGS, ...stop };
@@ -94,17 +103,18 @@ export function createProcessRegistry({
 
   // ---- enregistrement ---------------------------------------------------------------------------------------------------------------------------
   const safeDir = (path) => { try { const p = resolve(String(path)); return dirname(p) === resolve(tmpRoot) && ARCHIPEL_DIR.test(basename(p)) ? p : null; } catch { return null; } };
-  function open({ id, kind, runId = null, taskId = null, agentId = null, missionId = null, pid, dirs = [], mode = null }) {
+  function open({ id, kind, runId = null, taskId = null, agentId = null, missionId = null, pid, dirs = [], mode = null, launchId = null }) {
     const root = pidOf(pid);
     if (!root || closed) return Promise.resolve(null);
     const entry = live.get(id) ?? {
       v: SCHEMA, id, kind, runId: text(runId), taskId: text(taskId), agentId: text(agentId), missionId: text(missionId), mode: text(mode, 20), state: 'running', boot: bootId,
       studio: { pid: own?.pid ?? process.pid, start: own?.start ?? null }, spawnedAt: now().toISOString(), updatedAt: null,
-      root: { pid: root, start: null, name: null }, descendants: [], dirs: [], checksum: ''
+      root: { pid: root, start: null, name: null, ...(launchId && LAUNCH_ID.test(String(launchId)) ? { beacon: String(launchId) } : {}) }, descendants: [], dirs: [], checksum: ''
     };
     for (const d of dirs) { const ok = safeDir(d); if (ok && !entry.dirs.includes(ok)) entry.dirs.push(ok); }
     live.set(id, entry);
     write(entry); // d'abord le numéro (le Studio peut planter avant d'avoir lu l'heure de départ), puis l'identité
+    if (launchId) settleIntent(launchId); // l'intention n'est retirée qu'APRÈS l'écriture du numéro : il n'existe aucun instant sans trace
     ensureTimer();
     return track(identify(entry));
   }
@@ -137,6 +147,55 @@ export function createProcessRegistry({
     if (!back.entry || back.entry.root.pid !== entry.root.pid || back.entry.root.start !== entry.root.start) return { ok: false, reason: `relecture du registre en échec (${back.error ?? 'entrée différente'})` };
     return { ok: true, id: key, pid: entry.root.pid };
   }
+
+
+  // ---- intention de lancement (Phase 14.3, C1) ---------------------------------------------------------------------------------------------------------
+  // À appeler AVANT la création du processus. Écrit durablement une intention (identifiant unique de lancement + périmètre du Studio : espace de noms PID, cgroup, utilisateur, heure), la relit,
+  // et renvoie la balise à porter par le processus (argument de ligne de commande et/ou variable d'environnement). { ok:false } = NE PAS lancer.
+  const intents = new Map();   // launchId → id du fichier
+  const remotes = new Map();   // id → entrée (services d'autres conteneurs)
+  function intend({ kind = 'chromium', runId = null, agentId = null, missionId = null, mode = null, dirs = [] } = {}) {
+    if (closed) return { ok: false, reason: 'registre fermé' };
+    const launchId = randomBytes(12).toString('hex'), id = `i-${launchId}`, perimeter = kernel.own?.() ?? {};
+    const entry = {
+      v: SCHEMA, id, kind: KINDS.has(kind) ? kind : 'task', runId: text(runId), taskId: null, agentId: text(agentId), missionId: text(missionId), mode: text(mode, 20), state: 'intent', boot: bootId,
+      studio: { pid: own?.pid ?? process.pid, start: own?.start ?? null }, spawnedAt: now().toISOString(), updatedAt: null, root: { pid: null, start: null, name: null }, descendants: [], dirs: [],
+      intent: { launchId, intentAt: now().getTime(), uid: typeof perimeter.uid === 'string' ? perimeter.uid : null, perimeter: { pidns: perimeter.pidns ?? null, cgroup: perimeter.cgroup ?? null, supported: Boolean(perimeter.supported) } }, checksum: ''
+    };
+    for (const d of dirs) { const ok = safeDir(d); if (ok && !entry.dirs.includes(ok)) entry.dirs.push(ok); }
+    const before = writeErrors;
+    if (!write(entry) || writeErrors !== before) { noteFailure(id, `intention de lancement non écrite : ${lastWriteError ?? 'cause inconnue'}`); return { ok: false, reason: `intention de lancement non écrite : ${lastWriteError ?? 'cause inconnue'}` }; }
+    const back = parse(pathOf(id), id);
+    if (!back.entry || back.entry.intent?.launchId !== launchId) { noteFailure(id, 'intention de lancement non relue'); return { ok: false, reason: `relecture de l'intention en échec (${back.error ?? 'entrée différente'})` }; }
+    intents.set(launchId, id);
+    return { ok: true, launchId, id, arg: `${LAUNCH_ARG}${launchId}`, env: { [LAUNCH_ENV]: launchId } };
+  }
+  function settleIntent(launchId) { const id = intents.get(launchId); if (id) { forget(id); intents.delete(launchId); clearFailure(id); } }
+  // Le lancement a échoué AVANT la création d'un processus : l'intention est retirée (rien n'a été lancé).
+  const abandonIntent = (launchId) => settleIntent(launchId);
+
+  // Inscription VÉRIFIÉE d'un service qui vit dans un AUTRE conteneur (proxy de sortie, superviseur du navigateur). Aucun numéro de processus local : `root.pid` est nul, donc la
+  // récupération ne peut jamais viser un processus de cette machine. La sûreté de ce service ne dépend pas de la mémoire du Studio : il se ferme seul à la perte du bail.
+  async function enrollRemote({ id, kind = 'proxy', identity } = {}) {
+    if (closed) return { ok: false, reason: 'registre fermé' };
+    if (!['proxy', 'sandbox'].includes(kind)) return { ok: false, reason: 'type de service non pris en charge' };
+    const inst = identity?.instanceId;
+    if (typeof inst !== 'string' || !/^[0-9a-f]{24}$/.test(inst) || !Number.isInteger(identity?.pid) || identity.pid < 1) return { ok: false, reason: 'identité du service invalide' };
+    const key = fileId(id ?? `${kind}-remote`), before = writeErrors;
+    const entry = {
+      v: SCHEMA, id: key, kind, runId: null, taskId: null, agentId: null, missionId: null, mode: null, state: 'running', boot: bootId,
+      studio: { pid: own?.pid ?? process.pid, start: own?.start ?? null }, spawnedAt: now().toISOString(), updatedAt: null, root: { pid: null, start: null, name: null }, descendants: [], dirs: [],
+      remote: { instanceId: inst, pid: identity.pid, startedAt: text(identity.startedAt, 40), pidns: text(identity.perimeter?.pidns, 80), cgroup: text(identity.perimeter?.cgroup, 200), service: text(identity.service, 40) }, checksum: ''
+    };
+    await ready;
+    if (entry.studio.start === null && own?.start) entry.studio.start = own.start;
+    if (!write(entry) || writeErrors !== before) return { ok: false, reason: `écriture du registre en échec : ${lastWriteError ?? 'cause inconnue'}` };
+    const back = parse(pathOf(key), key);
+    if (!back.entry || back.entry.remote?.instanceId !== inst) return { ok: false, reason: `relecture du registre en échec (${back.error ?? 'entrée différente'})` };
+    remotes.set(key, entry);
+    return { ok: true, id: key, instanceId: inst };
+  }
+  const forgetRemote = (id) => { const key = fileId(id); remotes.delete(key); forget(key); };
 
   // Lancements dont l'inscription a échoué (Chromium : le moteur ne peut pas lire le numéro, le registre refuse…). Ils ferment la porte de sortie jusqu'à la fin du processus (clearFailure).
   const failures = new Map();
@@ -219,8 +278,8 @@ export function createProcessRegistry({
   async function recover() {
     await ready;
     const started = Date.now();
-    const report = { at: now().toISOString(), durationMs: 0, tableOk: true, interrupted: [], terminated: 0, residual: [], unidentified: [], corrupt: [], restoredFromBackup: [], released: { dirs: 0, entries: 0 }, errors: [], complete: true };
-    const loaded = loadAll(report).filter(({ entry }) => !(own && entry.studio.pid === own.pid && entry.studio.start === own.start && live.has(entry.id)));
+    const report = { at: now().toISOString(), durationMs: 0, tableOk: true, interrupted: [], terminated: 0, residual: [], unidentified: [], corrupt: [], restoredFromBackup: [], released: { dirs: 0, entries: 0 }, remoteReleased: [], errors: [], complete: true };
+    const loaded = loadAll(report).filter(({ entry }) => !(own && entry.studio.pid === own.pid && entry.studio.start === own.start && (live.has(entry.id) || intents.has(entry.intent?.launchId) || remotes.has(entry.id))));
     if (loaded.length) {
       const snap = await table();
       report.tableOk = snap.ok;
@@ -241,13 +300,14 @@ export function createProcessRegistry({
     const row = { entry, id: entry.id, kind: entry.kind, runId: entry.runId, taskId: entry.taskId, agentId: entry.agentId, missionId: entry.missionId, outcome: 'gone', processes: [], dirsRemoved: 0, targets: [], restored };
     const studioAlive = tableOk && entry.studio.start !== null && tbl.get(entry.studio.pid)?.start === entry.studio.start && !(own && entry.studio.pid === own.pid && entry.studio.start === own.start);
     if (studioAlive) { row.outcome = 'studio_alive'; return row; } // une autre instance du Studio possède ces processus : ce n'est pas un plantage
+    if (entry.remote) { row.outcome = 'remote'; return row; } // service d'un autre conteneur : aucun processus local à viser, jamais
     // Heure de départ du Studio inconnue et un processus porte encore son numéro : impossible de prouver qu'il a planté (ce pourrait être une autre instance en marche).
     if (tableOk && entry.studio.start === null && tbl.has(entry.studio.pid) && entry.studio.pid !== own?.pid) {
       row.outcome = 'unverifiable'; row.processes.push({ pid: entry.root.pid, name: entry.root.name, role: 'root', outcome: 'unverifiable', reason: 'identité du Studio d’origine invérifiable (peut-être encore en marche)' });
       return row;
     }
     if (entry.boot && bootId && entry.boot !== bootId) { row.outcome = 'stale_boot'; return row; } // la machine a redémarré : ces numéros ne désignent plus rien
-    const roots = [{ ...entry.root, role: 'root' }, ...entry.descendants.map((d) => ({ ...d, role: 'descendant' }))];
+    const roots = entry.state === 'intent' ? [] : [{ ...entry.root, role: 'root' }, ...entry.descendants.map((d) => ({ ...d, role: 'descendant' }))];
     const owned = [];
     for (const rec of roots) {
       const cur = tbl.get(rec.pid), proc = { pid: rec.pid, name: rec.name, role: rec.role, outcome: 'gone' };
@@ -256,9 +316,18 @@ export function createProcessRegistry({
       if (!cur) continue;
       if (protectedPid(rec.pid, [own?.pid])) { proc.outcome = 'protected'; continue; }
       if (rec.start === null) { proc.outcome = 'unverifiable'; proc.reason = 'heure de départ jamais relevée'; continue; }
-      if (cur.start !== rec.start || (rec.name !== null && cur.name !== rec.name)) { proc.outcome = 'pid_reused'; continue; }
+      if (cur.start !== rec.start) { proc.outcome = 'pid_reused'; continue; }
+      // Même numéro ET même heure de départ : c'est le même processus. Un NOM différent (Node renomme son fil principal « node » → « MainThread » après le démarrage) ne suffit pas à l'écarter, MAIS il ne
+      // suffit pas non plus à le reconnaître : il faut une SECONDE preuve indépendante, la balise de lancement retrouvée dans sa ligne de commande ou son environnement (Linux). Sans elle : refus.
+      if (rec.name !== null && cur.name !== rec.name) {
+        const p = rec.role === 'root' && rec.beacon && kernel.supported ? kernel.proofs(rec.pid) : null;
+        const beaconSeen = Boolean(p) && ((Array.isArray(p.cmdline) && p.cmdline.some((a) => a.includes(rec.beacon))) || kernel.envHas(rec.pid, rec.beacon) === true);
+        if (!beaconSeen) { proc.outcome = 'pid_reused'; continue; }
+        proc.renamed = { from: rec.name, to: cur.name };
+      }
       proc.outcome = 'owned'; owned.push(rec.pid);
     }
+    if (entry.state === 'intent') classifyIntent(entry, tbl, tableOk, row, owned);
     if (tableOk && owned.length) {
       // descendants actuels d'un processus dont la propriété est démontrée : ils lui appartiennent aussi, même s'ils sont apparus après le dernier relevé
       const known = new Set(row.processes.map((p) => p.pid));
@@ -270,6 +339,24 @@ export function createProcessRegistry({
     }
     row.targets = row.processes.filter((p) => p.outcome === 'owned').map((p) => ({ pid: p.pid, start: tbl.get(p.pid).start, name: tbl.get(p.pid).name, proc: p }));
     return row;
+  }
+
+  // Lancement interrompu (le Studio a planté entre l'intention et l'inscription du numéro) : on cherche les processus qui portent la balise, puis on exige TOUS les critères
+  // de proveLaunch (balise, fenêtre, utilisateur, espace de noms PID, cgroup). Sans preuve ils sont « non identifiés » et jamais terminés ; sans /proc, rien n'est exclu : « non identifié ».
+  function classifyIntent(entry, tbl, tableOk, row, owned) {
+    const intent = entry.intent;
+    // Hors Linux aucune preuve de propriété n'existe : l'intention est signalée UNE fois (« non identifié », jamais terminée) puis libérée, faute de quoi elle reviendrait à chaque démarrage sans jamais pouvoir être résolue.
+    if (!kernel.supported) { row.noKeep = true; row.processes.push({ pid: null, name: null, role: 'root', outcome: 'unverifiable', reason: 'plateforme sans preuve possible (Linux requis) : un lancement interrompu ne peut pas être exclu' }); return; }
+    if (!tableOk) { row.processes.push({ pid: null, name: null, role: 'root', outcome: 'unverifiable', reason: 'table des processus indisponible' }); return; }
+    for (const [pid, info] of tbl) {
+      if (protectedPid(pid, [own?.pid])) continue;
+      const p = kernel.proofs(pid);
+      const mentions = (Array.isArray(p?.cmdline) && p.cmdline.some((a) => a.includes(intent.launchId))) || kernel.envHas(pid, intent.launchId) === true;
+      if (!mentions) continue;
+      const verdict = proveLaunch(intent, { pid, start: info.start, startMs: kernel.startMs(info.start) }, { proofs: (x) => kernel.proofs(x), envHas: (x, id) => kernel.envHas(x, id) });
+      if (verdict.owned) { row.processes.push({ pid, name: info.name, role: row.processes.length ? 'descendant' : 'root', outcome: 'owned' }); owned.push(pid); }
+      else row.processes.push({ pid, name: info.name, role: 'root', outcome: 'unverifiable', reason: `propriété non prouvée (${verdict.failed.join(', ')})` });
+    }
   }
 
   // Arrêt progressif puis forcé de tous les processus de toutes les entrées (parallèle, borné). L'identité est relue avant l'étape forcée.
@@ -301,9 +388,10 @@ export function createProcessRegistry({
     const { entry } = row;
     let keep = false;
     if (row.outcome === 'studio_alive') keep = true;
+    else if (row.outcome === 'remote') report.remoteReleased.push({ id: row.id, kind: row.kind, instanceId: entry.remote?.instanceId ?? null });
     else if (row.outcome === 'stale_boot') row.outcome = 'stale_boot';
     else if (has('residual')) { row.outcome = 'residual'; keep = true; }
-    else if (has('unverifiable')) { row.outcome = 'unverifiable'; keep = true; }
+    else if (has('unverifiable')) { row.outcome = 'unverifiable'; keep = !row.noKeep; }
     else if (has('protected')) { row.outcome = 'protected'; report.errors.push(`Entrée ${row.id} : elle désigne un processus protégé (Studio, parent ou système) ; retirée sans aucun signal.`); }
     else if (has('terminated')) row.outcome = 'terminated';
     else if (has('pid_reused')) row.outcome = 'pid_reused';
@@ -318,6 +406,8 @@ export function createProcessRegistry({
     } else if (row.outcome === 'residual') {
       const survivors = row.processes.filter((p) => p.outcome === 'residual').map((p) => ({ pid: p.pid, start: row.targets.find((t) => t.pid === p.pid)?.start ?? null, name: p.name }));
       entry.state = 'residual'; entry.descendants = survivors.filter((s) => s.pid !== entry.root.pid); if (!survivors.some((s) => s.pid === entry.root.pid)) entry.root = { ...entry.root };
+      // Une intention n'a pas de numéro racine : le premier survivant prouvé devient la racine (l'entrée doit rester valide pour être relue au démarrage suivant).
+      if (entry.root.pid === null && survivors.length) { entry.root = { pid: survivors[0].pid, start: survivors[0].start, name: survivors[0].name }; entry.descendants = survivors.slice(1); }
       write(entry);
     }
     const { entry: _drop, targets: _targets, restored, ...visible } = row;
@@ -325,11 +415,11 @@ export function createProcessRegistry({
   }
 
   return {
-    ready, register, attach, enroll, noteFailure, clearFailure, addDir, refresh, finish, recover,
+    ready, register, attach, enroll, enrollRemote, forgetRemote, intend, abandonIntent, noteFailure, clearFailure, addDir, refresh, finish, recover,
     settle: async () => { while (pending.size) await Promise.allSettled([...pending]); },
     lastRecovery: () => lastRecovery,
     entries: () => [...live.values()].map((e) => ({ id: e.id, kind: e.kind, runId: e.runId, taskId: e.taskId, state: e.state, pid: e.root.pid, descendants: e.descendants.length })),
-    status: () => ({ tracked: live.size, writeErrors, lastWriteError, unregistered: failures.size, lastRegistrationError, dir: basename(dir) }),
+    status: () => ({ tracked: live.size, intents: intents.size, remotes: remotes.size, writeErrors, lastWriteError, unregistered: failures.size, lastRegistrationError, dir: basename(dir) }),
     close: () => { closed = true; clearInterval(timer); timer = null; }
   };
 }

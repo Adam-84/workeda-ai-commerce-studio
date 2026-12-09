@@ -1,0 +1,493 @@
+{
+ "total": 80,
+ "invalid": [],
+ "survivors": [
+  "ec-bail-ignore-verification",
+  "ss-bail-pendant-arret",
+  "pf-plafonds-non-bornes",
+  "pf-par-autorisation-6",
+  "pf-octets-32mio"
+ ],
+ "results": [
+  {
+   "id": "cc-secret-faible-accepte",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "cc-methode-quelconque",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "cc-mauvais-secret-accepte",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "cc-bail-non-borne",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "cc-corps-non-borne",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "cc-bail-ordre-recule",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "cc-bail-n-expire-pas",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 3
+  },
+  {
+   "id": "cc-nouvelle-session-ignoree",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 3
+  },
+  {
+   "id": "cc-porte-apres-expiration",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "cc-reset-garde-la-session",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 4
+  },
+  {
+   "id": "cc-porte-ouverte-par-defaut",
+   "file": "src/control-channel.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-arret-non-persiste",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 4
+  },
+  {
+   "id": "es-etat-illisible-ouvre",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-reprise-sans-confirmation",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-reprise-arret-perime",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-reprise-garde-ancien-bail",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "es-reprise-sans-ecriture",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-nouvelle-session-inscription",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-nouvelle-session-bail",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-porte-ignore-arret",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-porte-ignore-inscription",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-porte-ignore-bail",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "es-registraire-toujours-ok",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-chien-de-garde-muet",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-bail-pendant-arret-rouvre",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-ouvre-sans-porte-du-studio",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-autorisation-sans-inscription",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "es-arret-sans-arret-du-proxy",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 3
+  },
+  {
+   "id": "es-inscription-mauvaise-instance",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ec-pas-de-controle-espace-pid",
+   "file": "src/egress-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ec-pas-de-preuve-d-isolation",
+   "file": "src/egress-client.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "ec-nom-du-service-ignore",
+   "file": "src/egress-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ec-bail-ignore-arret-local",
+   "file": "src/egress-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ec-bail-ignore-verification",
+   "file": "src/egress-client.js",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "ec-arret-non-synchrone",
+   "file": "src/egress-client.js",
+   "killed": true,
+   "fail": 3
+  },
+  {
+   "id": "ec-ouvre-pendant-arret",
+   "file": "src/egress-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ec-porte-non-branchee-ouverte",
+   "file": "src/egress-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ec-service-redemarre-non-reinscrit",
+   "file": "src/egress-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ec-inscription-refusee-ignoree",
+   "file": "src/egress-client.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-tue-sans-preuve-d-espace",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "ss-identite-enfant-non-relue",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-arret-force-sans-identite",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-lancement-sans-bail",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 4
+  },
+  {
+   "id": "ss-porte-fermee-sans-arret",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-nouvelle-session-sans-arret",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-plus-de-deux-navigateurs",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-reprise-sans-confirmation",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-chien-de-garde-muet",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-bail-pendant-arret",
+   "file": "src/sandbox-supervisor.js",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "ss-lancement-sans-identifiant",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ss-se-vise-lui-meme",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "pi-balise-non-exigee",
+   "file": "src/process-identity.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "pi-fenetre-non-exigee",
+   "file": "src/process-identity.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "pi-utilisateur-non-exige",
+   "file": "src/process-identity.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "pi-espace-pid-non-exige",
+   "file": "src/process-identity.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "pi-cgroup-non-exige",
+   "file": "src/process-identity.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "pi-init-sans-parente",
+   "file": "src/process-identity.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "pi-init-sans-espace-commun",
+   "file": "src/process-identity.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "pr-renomme-sans-balise",
+   "file": "src/process-registry.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "pr-heure-de-depart-ignoree",
+   "file": "src/process-registry.js",
+   "killed": true,
+   "fail": 4
+  },
+  {
+   "id": "pr-intention-toujours-prouvee",
+   "file": "src/process-registry.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "pr-intention-non-relue",
+   "file": "src/process-registry.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ep-coupure-douce-en-urgence",
+   "file": "src/egress-proxy.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "ep-arret-en-attente-sans-rst",
+   "file": "src/egress-proxy.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "pf-plafonds-non-bornes",
+   "file": "src/egress-profiles.js",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "pf-tunnels-12",
+   "file": "src/egress-profiles.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "pf-par-autorisation-6",
+   "file": "src/egress-profiles.js",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "pf-octets-32mio",
+   "file": "src/egress-profiles.js",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "rr-ipv6-non-coupe",
+   "file": "deploy/egress/render-rules.mjs",
+   "killed": true,
+   "fail": 3
+  },
+  {
+   "id": "rr-prive-non-refuse",
+   "file": "deploy/egress/render-rules.mjs",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "rr-navigateur-port-libre",
+   "file": "deploy/egress/render-rules.mjs",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "rr-politique-par-defaut",
+   "file": "deploy/egress/render-rules.mjs",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "rr-dns-non-restreint",
+   "file": "deploy/egress/render-rules.mjs",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "rr-controle-ouvert-a-tous",
+   "file": "deploy/egress/render-rules.mjs",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "DOUBLE-es-nouvelle-session-2-couches",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "DOUBLE-es-arret-rouvert",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "DOUBLE-es-c2-trois-couches",
+   "file": "src/egress-service.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "DOUBLE-pf-plafonds-sans-borne-et-hausse",
+   "file": "src/egress-profiles.js",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "DOUBLE-ss-nouvelle-session-2-couches",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "DOUBLE-ss-arret-rouvert",
+   "file": "src/sandbox-supervisor.js",
+   "killed": true,
+   "fail": 2
+  }
+ ]
+}

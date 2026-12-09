@@ -217,6 +217,33 @@ test('I-6 — Chromium dont l\'inscription échoue n\'est plus silencieux : sign
   await until(() => events.some((e) => e[0] === 'closed' && e[1] === 4243), 'fermeture inscrite');
 });
 
+test('I-6b — C1 : l’intention de lancement est écrite AVANT Chromium, la balise lui est transmise (argument + environnement) ; refus d’intention = pas de Chromium ; échec de lancement = intention abandonnée', async () => {
+  const seen = { beacons: [], abandoned: 0, opened: [], intents: 0 };
+  const intentOk = () => { seen.intents += 1; return { ok: true, arg: '--archipel-launch=' + 'e'.repeat(24), env: { ARCHIPEL_LAUNCH_ID: 'e'.repeat(24) }, launchId: 'e'.repeat(24), abandon: () => { seen.abandoned += 1; } }; };
+  const observer = { intend: intentOk, opened: async (x) => { seen.opened.push(x); return { ok: true }; }, closed() {}, failed() {}, recovered() {} };
+  const run = async (observerArg, launcher) => {
+    const engine = createBrowserManager({ profiles: ['noah'], launcher, processObserver: observerArg, pool: { mode: 'isolated', readMemory: () => 100_000, hardMaxSessions: 4, maxSessions: 4, maxContexts: 4 } });
+    cleanup.push(() => engine.close());
+    const ticket = engine.request({ profile: 'noah', workflow: 'competitors' });
+    return { engine, ticket };
+  };
+  // nominal : la balise arrive au lanceur, le numéro est inscrit avec le même identifiant de lancement
+  const ok = await run(observer, async (_channel, beacon) => { seen.beacons.push(beacon); return fakeChromium({ processInfo: [{ type: 'browser', id: 4301 }] }); });
+  await until(() => ok.engine.overview().sessions.find((s) => s.id === ok.ticket.id)?.state === 'active', 'session active', 4000);
+  assert.equal(seen.intents, 1); assert.equal(seen.beacons[0].arg, '--archipel-launch=' + 'e'.repeat(24)); assert.equal(seen.beacons[0].env.ARCHIPEL_LAUNCH_ID, 'e'.repeat(24));
+  assert.equal(seen.opened[0].launchId, 'e'.repeat(24), 'l’intention est soldée par l’inscription du numéro');
+  // intention refusée : le lanceur n’est JAMAIS appelé
+  let launched = 0;
+  const refused = await run({ ...observer, intend: () => ({ ok: false, reason: 'disque plein' }) }, async () => { launched += 1; return fakeChromium({ processInfo: [{ type: 'browser', id: 4302 }] }); });
+  await until(() => ['failed', 'closed', 'ended'].includes(refused.engine.overview().sessions.find((s) => s.id === refused.ticket.id)?.state) || !refused.engine.overview().sessions.find((s) => s.id === refused.ticket.id), 'session refusée', 4000);
+  assert.equal(launched, 0, 'aucun Chromium sans intention enregistrée');
+  // échec du lancement : l’intention est abandonnée
+  const before = seen.abandoned;
+  const failing = await run(observer, async () => { throw new Error('lancement impossible'); });
+  await until(() => seen.abandoned > before, 'intention abandonnée', 4000);
+  void failing;
+});
+
 test('I-7 — porte de sécurité : registre sans le champ « unregistered » (ancien format) reste lisible, un compteur invalide ne rouvre rien', () => {
   const healthy = { halted: false, recovering: false, recovery: { interrupted: [], terminated: 0, residual: [], unidentified: [], corrupt: [], errors: [], tableOk: true, complete: true }, tracking: { writeErrors: 0 } };
   assert.equal(egressGate(healthy).open, true);

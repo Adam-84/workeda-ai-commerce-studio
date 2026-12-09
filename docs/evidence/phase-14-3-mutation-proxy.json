@@ -1,0 +1,357 @@
+{
+ "total": 68,
+ "invalid": [],
+ "survivors": [
+  "epoque-ignoree",
+  "abandon-ignore",
+  "arret-sans-changement-depoque",
+  "arret-sans-revocation-des-autorisations",
+  "arret-sans-oubli-des-epingles",
+  "epoque-des-jetons-ignoree",
+  "revocation-ignoree",
+  "delai-de-requete-incomplete",
+  "serveur-sans-limite-de-connexions"
+ ],
+ "results": [
+  {
+   "id": "auth-sans-comparaison-secret",
+   "killed": true,
+   "fail": 3
+  },
+  {
+   "id": "etat-ferme-ignore",
+   "killed": true,
+   "fail": 3
+  },
+  {
+   "id": "porte-ignoree-a-la-connexion",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "port-non-reverifie",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "famille-non-reverifiee",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "adresse-publique-non-reverifiee",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "ipv6-non-reverifie",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "nom-transmis-au-transport",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "epoque-ignoree",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "abandon-ignore",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "autorisation-non-reverifiee",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "porte-non-reverifiee-apres-connexion",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "dernier-controle-supprime",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "controle-apres-decision-supprime",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "arret-ne-coupe-pas-les-connexions-en-cours",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "arret-sans-changement-depoque",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "arret-ne-coupe-pas-les-tunnels",
+   "killed": true,
+   "fail": 3
+  },
+  {
+   "id": "arret-sans-revocation-des-autorisations",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "arret-sans-oubli-des-epingles",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "arret-sans-annulation-dns",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "arret-sans-etat-ferme",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "epoque-des-jetons-ignoree",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "expiration-ignoree",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "revocation-ignoree",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "plafond-octets-non-borne",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "plafond-octets-sans-fermeture",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "plafond-tunnels-par-autorisation",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "plafond-connexions-par-autorisation",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "plafond-tunnels-global",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "plafond-octets-epuise-accepte",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "delai-de-requete-incomplete",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "plafond-connexions-non-authentifiees",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "methode-non-connect-acceptee",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "auth-non-exigee",
+   "killed": true,
+   "fail": null
+  },
+  {
+   "id": "inactivite-ignoree",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "balayage-ne-coupe-pas-si-porte-fermee",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "balayage-expiration",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "duree-maximale-ignoree",
+   "killed": true,
+   "fail": null
+  },
+  {
+   "id": "porte-ambigue-ouverte",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "porte-en-erreur-ouverte",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "inscription-ambigue-acceptee",
+   "killed": true,
+   "fail": null
+  },
+  {
+   "id": "liste-blanche-vide-acceptee",
+   "killed": true,
+   "fail": null
+  },
+  {
+   "id": "jeton-relaye-a-la-destination",
+   "killed": true,
+   "fail": 5
+  },
+  {
+   "id": "portee-par-hote-ignoree",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "revocation-ne-coupe-pas-les-tunnels",
+   "killed": true,
+   "fail": 4
+  },
+  {
+   "id": "revocation-ne-annule-pas-les-connexions-en-cours",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "duree-des-autorisations-non-plafonnee",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "identifiants-non-valides",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "emission-sans-etat-ouvert",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "emission-sans-porte",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "journal-hote-non-assaini",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "porte-remplacable",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "demi-fermeture-ignoree",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "delai-de-connexion-sortante",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "octets-de-la-salve-perdus",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "connexion-tardive-non-detruite",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "resolution-en-cours-non-annulable",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "session-de-la-politique-partagee",
+   "killed": true,
+   "fail": 3
+  },
+  {
+   "id": "dernier-tunnel-ferme-ne-liberent-pas",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "aucune-limite-d-en-tetes",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "serveur-sans-limite-de-connexions",
+   "killed": false,
+   "fail": 0
+  },
+  {
+   "id": "emission-sans-proxy-demarre",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "epingles-non-oubliees-au-retrait",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "abandon-sur-fermeture-client",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "DOUBLE-D1-couches-de-l-arret-pendant-connexion-lente",
+   "killed": true,
+   "fail": 2
+  },
+  {
+   "id": "DOUBLE-D2-arret-sans-revocation-ni-epoque-ni-effacement",
+   "killed": true,
+   "fail": 3
+  },
+  {
+   "id": "DOUBLE-D3-delais-de-requete-incomplete",
+   "killed": true,
+   "fail": 1
+  },
+  {
+   "id": "DOUBLE-D4-plafonds-de-connexions",
+   "killed": true,
+   "fail": 1
+  }
+ ]
+}

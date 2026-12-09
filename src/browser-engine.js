@@ -28,13 +28,13 @@ const run = promisify(execFile);
 const browserEnvironment = () => Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   /^(PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|USERPROFILE|LOCALAPPDATA|HOME|LANG|XDG_RUNTIME_DIR)$/i.test(key)));
 
-export async function launchSandbox(channel) {
+export async function launchSandbox(channel, beacon = null) {
   // Playwright utilise un pipe privé pour chromium.launch, sans serveur WebSocket local.
   const browser = await chromium.launch({
-    chromiumSandbox: true, timeout: 15_000, channel, env: browserEnvironment(),
+    chromiumSandbox: true, timeout: 15_000, channel, env: { ...browserEnvironment(), ...(beacon?.env ?? {}) },
     proxy: { server: 'http://127.0.0.1:1', bypass: '<-loopback>' },
     args: ['--disable-background-networking', '--disable-quic', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
-      '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']
+      '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', ...(beacon?.arg ? [beacon.arg] : [])]
   });
   return { browser, kill: () => browser.close({ reason: 'Archipel : fin de session' }) };
 }
@@ -164,8 +164,16 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
   // Un échec d'inscription n'empêche pas le navigateur de fonctionner, mais il n'est PLUS silencieux : il est signalé à l'observateur (processObserver.failed), qui ferme la porte
   // de sortie réseau tant que ce Chromium vit (processObserver.recovered à sa fermeture). Un Chromium non suivi ne peut pas être retrouvé après un plantage du Studio.
   let launchSeq = 0;
-  async function observe(server, mode) {
-    if (!processObserver || !server?.browser?.newBrowserCDPSession) return server;
+  // Phase 14.3 (C1) : l'intention de lancement est écrite durablement AVANT la création de Chromium (balise en argument et en variable d'environnement). Pas d'intention = pas de lancement.
+  async function launchObserved(mode) {
+    const intent = processObserver?.intend ? processObserver.intend({ mode }) : null;
+    if (intent && intent.ok === false) throw new Error('Lancement de Chromium refusé : ' + String(intent.reason ?? 'intention non enregistrée').slice(0, 160));
+    let server;
+    try { server = await launcher(browserChannel, intent ? { arg: intent.arg, env: intent.env } : undefined); } catch (error) { try { intent?.abandon?.(); } catch { /* sans effet */ } throw error; }
+    return observe(server, mode, intent);
+  }
+  async function observe(server, mode, intent = null) {
+    if (!processObserver || !server?.browser?.newBrowserCDPSession) { try { intent?.abandon?.(); } catch { /* sans effet */ } return server; }
     const launchId = 'launch-' + (++launchSeq);
     const failed = (reason) => { try { processObserver.failed?.({ id: launchId, mode, reason: String(reason ?? 'inscription impossible').slice(0, 160) }); } catch { /* l'observateur ne doit pas casser le lancement */ } };
     const recovered = () => { try { processObserver.recovered?.(launchId); } catch { /* sans conséquence */ } };
@@ -176,7 +184,7 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
         const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
         pid = processInfo.find(info => info.type === 'browser')?.id;
         if (!(Number.isSafeInteger(pid) && pid > 0)) { pid = null; failed('numéro du processus Chromium introuvable'); }
-        else if (!(await processObserver.opened({ pid, mode }))) { failed('le registre a refusé l’inscription de Chromium'); }
+        else if (!(await processObserver.opened({ pid, mode, launchId: intent?.launchId ?? null }))) { failed('le registre a refusé l’inscription de Chromium'); }
       } finally { await cdp.detach().catch(() => {}); }
     } catch (error) { failed(error?.message ?? 'lecture du processus Chromium impossible'); }
     const closeOnce = (() => { let done = false; return () => { if (done) return; done = true; if (pid) void Promise.resolve(processObserver.closed?.(pid)).catch(() => {}); recovered(); }; })();
@@ -189,7 +197,7 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
   // ---- Chromium partagé (mode mutualisé) -------------------------------------------------------------------------------------------------------
   function startHost() {
     const created = { sessions: new Set(), dead: false, idleTimer: null, server: null, startedAt: Date.now(), launchMs: null };
-    created.ready = launcher(browserChannel).then(server => observe(server, 'pooled')).then(server => {
+    created.ready = launchObserved('pooled').then(server => {
       created.server = server;
       created.launchMs = Date.now() - created.startedAt;
       if (created.dead) { void server.kill().catch(() => {}); throw invalid('Chromium partagé arrêté pendant son démarrage.', 503); }
@@ -298,7 +306,7 @@ export function createBrowserManager({ profiles, browserChannel, profileStore, i
       if (session.state !== 'starting') return;
       session.browser = h.server.browser;
     } else {
-      session.server = await observe(await launcher(browserChannel), 'isolated');
+      session.server = await launchObserved('isolated');
       if (session.state !== 'starting') return;
       session.browser = session.server.browser;
     }

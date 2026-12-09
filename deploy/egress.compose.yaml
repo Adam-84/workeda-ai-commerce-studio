@@ -1,0 +1,238 @@
+# Phase 14.3 — trois services distincts (Archipel Studio, Browser Sandbox, Egress Proxy) et deux conteneurs « pare-feu » (P2).
+# CE FICHIER N'ACTIVE PAS LA NAVIGATION EXTERNE : la liste blanche fournie est vide par défaut et le Studio garde la porte fermée tant que P2, P3, P4 et C1 à C4 ne sont pas réunies.
+# Aucune destination réelle n'est configurée ici : le serveur DNS d'exemple (192.0.2.53, plage de documentation) DOIT être remplacé par le serveur choisi à la qualification du VPS (14.5).
+#
+# Topologie (voir docs/PROTOCOLE-EVASION-RESEAU.md §8) :
+#   studio ──ctl_egress (interne)──▶ egress-proxy      (canal de contrôle authentifié, bail)
+#   studio ──ctl_sandbox (interne)─▶ browser-sandbox   (canal de contrôle authentifié, bail)
+#   browser-sandbox ──sandbox_egress (interne)──▶ egress-proxy:3128   (SEULE sortie du navigateur)
+#   egress-proxy ──outside──▶ Internet                 (SEUL point de sortie ; 443 et DNS désigné uniquement)
+# Les services « protégés » démarrent DANS l'espace de noms réseau de leur pare-feu (network_mode: service:…), après que les règles sont posées et vérifiées (santé du pare-feu).
+name: archipel-egress
+services:
+  studio:
+    image: ${ARCHIPEL_IMAGE:-workeda-archipel:cloud-foundation}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    hostname: archipel-central
+    user: "1000:1000"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1.0
+    environment:
+      NODE_ENV: production
+      ARCHIPEL_DATA_DIR: /var/lib/archipel
+      ARCHIPEL_EGRESS_CONTROL: 172.29.1.2:8443
+      ARCHIPEL_EGRESS_SECRET_FILE: /run/secrets/egress_control_secret
+      ARCHIPEL_SANDBOX_CONTROL: 172.29.2.3:9443
+      ARCHIPEL_SANDBOX_SECRET_FILE: /run/secrets/sandbox_control_secret
+    secrets:
+      - egress_control_secret
+      - sandbox_control_secret
+    networks:
+      ctl_egress:
+        ipv4_address: 172.29.1.10
+      ctl_sandbox:
+        ipv4_address: 172.29.2.10
+      front: {}
+    volumes:
+      - data:/var/lib/archipel
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+
+  # ---- Egress Proxy -------------------------------------------------------------------------------------------------------------------------------------
+  egress-firewall:
+    build:
+      context: ..
+      dockerfile: deploy/egress-firewall.Dockerfile
+    image: ${ARCHIPEL_FIREWALL_IMAGE:-archipel-egress-firewall:local}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    # NET_ADMIN, et rien d'autre : ce conteneur pose les règles dans l'espace de noms qu'il partage avec le proxy, puis veille.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 64m
+    cpus: 0.25
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    configs:
+      - source: proxy_topology
+        target: /etc/archipel/topology.json
+      - source: egress_config
+        target: /etc/archipel/egress.json
+    environment:
+      ARCHIPEL_FIREWALL_TOPOLOGY: /etc/archipel/topology.json
+    tmpfs:
+      - /run:size=1m,mode=0755
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /run/archipel-rules.ok && nft list chain inet archipel output | grep -q 'policy drop'"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      ctl_egress:
+        ipv4_address: 172.29.1.2
+      sandbox_egress:
+        ipv4_address: 172.29.3.2
+      outside: {}
+
+  egress-proxy:
+    build:
+      context: ..
+      dockerfile: deploy/egress-proxy.Dockerfile
+    image: ${ARCHIPEL_EGRESS_IMAGE:-archipel-egress-proxy:local}
+    # Réseau de l'autre conteneur : le proxy ne peut avoir AUCUN réseau que celui que le pare-feu a verrouillé.
+    network_mode: "service:egress-firewall"
+    depends_on:
+      egress-firewall:
+        condition: service_healthy
+        restart: true
+    user: "1000:1000"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Profil D12 (4 Go / 2 vCPU) : 12 tunnels au plus, donc très peu de mémoire ; les mesures réelles sont relevées par le laboratoire et à la qualification (14.5).
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      ARCHIPEL_EGRESS_CONFIG: /etc/archipel/egress.json
+      ARCHIPEL_EGRESS_SECRET_FILE: /run/secrets/egress_control_secret
+      ARCHIPEL_EGRESS_STATE_FILE: /var/lib/egress/halt.json
+      ARCHIPEL_EGRESS_PROXY_BIND: 172.29.3.2:3128
+      ARCHIPEL_EGRESS_CONTROL_BIND: 172.29.1.2:8443
+    configs:
+      - source: egress_config
+        target: /etc/archipel/egress.json
+    secrets:
+      - egress_control_secret
+    volumes:
+      - egress_state:/var/lib/egress
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    healthcheck:
+      test: ["CMD", "node", "--input-type=module", "-e", "const r = await fetch('http://172.29.1.2:8443/healthz', {signal: AbortSignal.timeout(2000)}); if (!r.ok) process.exit(1);"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  # ---- Browser Sandbox ----------------------------------------------------------------------------------------------------------------------------------
+  sandbox-firewall:
+    build:
+      context: ..
+      dockerfile: deploy/egress-firewall.Dockerfile
+    image: ${ARCHIPEL_FIREWALL_IMAGE:-archipel-egress-firewall:local}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 64m
+    cpus: 0.25
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    configs:
+      - source: sandbox_topology
+        target: /etc/archipel/topology.json
+    environment:
+      ARCHIPEL_FIREWALL_TOPOLOGY: /etc/archipel/topology.json
+    tmpfs:
+      - /run:size=1m,mode=0755
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /run/archipel-rules.ok && nft list chain inet archipel output | grep -q 'policy drop'"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      ctl_sandbox:
+        ipv4_address: 172.29.2.3
+      sandbox_egress:
+        ipv4_address: 172.29.3.3
+
+  browser-sandbox:
+    build:
+      context: ..
+      dockerfile: deploy/browser-sandbox.Dockerfile
+    image: ${ARCHIPEL_SANDBOX_IMAGE:-archipel-browser-sandbox:local}
+    network_mode: "service:sandbox-firewall"
+    depends_on:
+      sandbox-firewall:
+        condition: service_healthy
+        restart: true
+    # PID 1 du conteneur = l'init de Docker ; le superviseur en est l'enfant direct (preuve de périmètre : espace de noms PID partagé avec le processus 1).
+    init: true
+    user: "1000:1000"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 1536m
+    cpus: 1.5
+    command: ["node", "src/sandbox-supervisor-main.js"]
+    environment:
+      ARCHIPEL_SANDBOX_SECRET_FILE: /run/secrets/sandbox_control_secret
+      ARCHIPEL_SANDBOX_CONTROL_BIND: 172.29.2.3:9443
+    secrets:
+      - sandbox_control_secret
+    tmpfs:
+      - /tmp:size=256m,mode=1777,noexec,nosuid,nodev
+networks:
+  # Réseaux INTERNES : aucune route vers l'hôte ni vers Internet.
+  ctl_egress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.1.0/24
+  ctl_sandbox:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.2.0/24
+  sandbox_egress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.3.0/24
+  # Seul réseau avec une sortie : réservé au proxy (via son pare-feu). Aucune autre attache.
+  outside: {}
+  front: {}
+configs:
+  proxy_topology:
+    file: ./egress/proxy-topology.json
+  sandbox_topology:
+    file: ./egress/sandbox-topology.json
+  egress_config:
+    file: ${ARCHIPEL_EGRESS_CONFIG_HOST_FILE:-./egress/egress.example.json}
+secrets:
+  # Deux secrets DISTINCTS : le navigateur ne voit jamais celui du proxy, le proxy ne voit jamais celui du navigateur.
+  egress_control_secret:
+    file: ${ARCHIPEL_EGRESS_SECRET_HOST_FILE:?Set an absolute path to the protected egress control secret file}
+  sandbox_control_secret:
+    file: ${ARCHIPEL_SANDBOX_SECRET_HOST_FILE:?Set an absolute path to the protected sandbox control secret file}
+volumes:
+  data:
+  egress_state:

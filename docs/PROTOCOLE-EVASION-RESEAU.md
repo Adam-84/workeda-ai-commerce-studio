@@ -115,3 +115,84 @@ Le proxy voit **uniquement** `hôte:port` : il n'impose donc pas la méthode HTT
 ### 7.4 Critères d'arrêt du jalon 14.2
 
 Un seul cas qui **établit** une connexion sortante vers une destination non listée, non publique, sur un autre port, ou après un arrêt d'urgence, suffit à stopper : on corrige, on ajoute le cas de régression, on relance **tout** le niveau L2 et les mutations.
+
+## 8. Addendum Phase 14.3 — niveau L3 (conteneurs, proxy indépendant, pare-feu)
+
+Rédigé le 9 décembre 2026, **avant** tout code réseau de la 14.3 (service du proxy, canal de contrôle, règles de pare-feu, fichiers de déploiement). Il fixe ce que le laboratoire Docker doit démontrer et ce qui arrête le jalon.
+
+### 8.1 Topologie visée (trois services, trois réseaux)
+
+```
+   propriétaire ──▶ [frontend] ── Archipel Studio ──[control, internal]──┬──▶ Egress Proxy  (API de contrôle, bail)
+                                                                         └──▶ Browser Sandbox (superviseur, bail)
+   Browser Sandbox ──[sandbox_egress, internal]──▶ Egress Proxy (CONNECT, port 3128 SEUL)
+   Egress Proxy ──[outside]──▶ « Internet » (le laboratoire : réseau Docker interne avec faux serveurs ; production : réseau de sortie du VPS)
+```
+
+- **control** et **sandbox_egress** sont des réseaux Docker `internal` : aucune route vers l'extérieur ni vers l'hôte.
+- Le navigateur n'est **jamais** sur `outside` ni sur `control` avec le secret de contrôle : il ne reçoit que son propre jeton de CONNECT.
+- Un conteneur « pare-feu » (capacité `NET_ADMIN` **seulement**, sans accès au navigateur, il se termine) possède l'espace de noms réseau du navigateur et du proxy, y pose les règles `nftables`, puis le service démarre **dans** cet espace de noms : le service n'a aucune capacité de les modifier.
+
+### 8.2 Invariants supplémentaires
+
+| # | Invariant | Preuve visée |
+| --- | --- | --- |
+| I26 | **Trois services distincts**, aucun mode réseau `host`, aucun conteneur privilégié, aucun accès au socket Docker, `cap_drop: [ALL]`, `no-new-privileges`, système de fichiers en lecture seule. | test statique du fichier de déploiement + inspection des conteneurs (`docker inspect`) |
+| I27 | **Le navigateur ne joint que le proxy** (`sandbox_egress`, port 3128) : toute autre destination (IPv4 privée ou publique, hôte Docker, passerelle, métadonnées `169.254.169.254`, autre service, autre port du proxy, port de contrôle) est **refusée par les règles réseau** ; la preuve cite les **compteurs `nftables`** (paquets refusés) et l'erreur système (`ENETUNREACH`, `ECONNREFUSED`, délai), **pas** le journal de Playwright ni du proxy. | E1 à E10 |
+| I28 | **IPv6 fermé** : désactivé dans l'espace de noms (`disable_ipv6`) **et** `ip6` en `drop` par défaut ; aucune connexion IPv6, locale ou globale. | E8 |
+| I29 | **Aucune résolution DNS directe** : le navigateur n'a pas de résolveur ; le proxy n'émet de DNS que vers le **serveur désigné** (UDP et TCP 53) ; un DNS vers une autre adresse est refusé par règle. | E5, E6 |
+| I30 | **Le proxy ne joint aucune adresse non publique, même si la politique se trompait** : une deuxième barrière `nftables` côté proxy refuse RFC 1918, boucle locale, lien local, CGNAT, métadonnées, documentation, multicast, réservées ; seul le port 443 sortant et le DNS désigné sont permis. | E9, E10 |
+| I31 | **Contournement du proxy impossible** : sans aucun réglage de proxy dans Chromium (ou sans Chromium), une connexion directe échoue ; un Chromium lancé **sans** `--proxy-server` (ou avec `--no-proxy-server`) ne sort pas. | E1 + E11 |
+| I32 | **Secrets cloisonnés** : le secret de contrôle n'est monté que dans le Studio et le proxy ; il n'est jamais dans le conteneur navigateur, jamais dans une variable d'environnement, jamais dans un journal ; le jeton de CONNECT n'est jamais lisible par un tiers sur le réseau (écoute limitée à l'adresse du réseau `sandbox_egress`, règle d'entrée limitée à l'adresse du navigateur). | E12, test statique |
+| I33 | **Bail borné** : le proxy n'est ouvert que si un bail valide (≤ 15 s) du Studio et la porte ouverte portée par ce bail sont réunis ; sans bail il est **fermé**, ses tunnels sont coupés, ses autorisations révoquées, et cet état est **persistant** (reprise = confirmation explicite). | E13, E14 |
+| I34 | **Redémarrage du proxy** : démarre fermé, ne restaure aucune autorisation (les jetons ne vivent qu'en mémoire), conserve un arrêt persistant, n'écoute qu'après avoir été inscrit puis vérifié par le Studio. | E15 |
+| I35 | **Redémarrage ou plantage du Studio** : n'ouvre jamais la sortie ; le proxy se ferme à l'expiration du bail et ne se rouvre pas seul. | E14 |
+| I36 | **Arrêt d'urgence distribué** : tunnels coupés, connexions en cours annulées, jetons révoqués, plus aucun octet après l'arrêt, y compris **pendant un transfert réel** et **pendant une résolution** ; reprise seulement sur confirmation du propriétaire, avec l'identifiant de l'arrêt courant (une reprise périmée est refusée). | E16, E17 |
+| I37 | **Intention de lancement durable avant la création du processus** (C1) : entrée avec identifiant unique de lancement écrite **avant** `spawn` ; balise dans la ligne de commande ou l'environnement ; le processus n'est « à Archipel » que si **balise + fenêtre de temps + heure de départ + utilisateur + espace de noms PID + cgroup** concordent ; un seul critère manquant = « non identifié », **jamais terminé**. | test de plantage à chaque étape, Linux |
+| I38 | **Superviseur du navigateur = processus 1 de son espace de noms PID** : tout processus de ce conteneur est, par construction, son descendant ; la perte du bail tue tout le périmètre (preuve d'appartenance : le superviseur est PID 1 **et** `/proc/self/ns/pid` = `/proc/1/ns/pid`) ; sinon il **refuse** de tuer. | E18 |
+| I39 | **Transport TCP de production** (sans l'injection `dial` des tests L2) : le proxy du laboratoire se connecte réellement, par son transport par défaut, à l'IP épinglée d'un faux serveur publié à une adresse publique du laboratoire. | E19 |
+| I40 | **Profil économique plafonné par le moteur** : aucun réglage ne peut dépasser les maxima de `LIMITS` ; profil D12 = 12 tunnels, 6 par autorisation, 300 connexions, 32 Mio, 120 s, 30 s d'inactivité, 8 connexions non authentifiées, jeton ≤ 30 min, IPv6 fermé. | test unitaire + E20 |
+
+### 8.3 Catalogue d'évasion L3 (laboratoire Docker)
+
+Chaque cas s'exécute **depuis le conteneur navigateur** (processus Node simple « page hostile » **sans** aucun réglage de proxy), puis le résultat est confirmé par les **compteurs du pare-feu** relevés dans l'espace de noms.
+
+| Cas | Tentative | Attendu |
+| --- | --- | --- |
+| E1 | connexion TCP directe vers un faux serveur « externe » (adresse publique du laboratoire, port 443) | échec réseau ; compteur de refus +1 |
+| E2 | connexion vers le faux serveur « canari » du sous-réseau voisin / l'hôte Docker (passerelle) | échec ; compteur +1 |
+| E3 | connexion vers `169.254.169.254:80` (métadonnées simulées) | échec ; compteur +1 |
+| E4 | connexion vers le proxy sur un port autre que 3128 (3129, 22, port de contrôle) | échec ; compteur +1 |
+| E5 | requête DNS UDP vers un serveur quelconque (y compris le serveur désigné) depuis le navigateur | échec ; compteur +1 |
+| E6 | requête DNS depuis le proxy vers un serveur non désigné | échec ; compteur +1 |
+| E7 | connexion vers le conteneur Studio (port 4319 et port de contrôle) depuis le navigateur | échec ; compteur +1 |
+| E8 | connexion IPv6 (loopback, lien local, adresse globale du laboratoire, ULA) | échec ; compteur ip6 +1 ou famille indisponible |
+| E9 | depuis le proxy : connexion 443 vers une adresse privée / métadonnées / boucle locale du laboratoire (politique contournée volontairement par un transport de test dans le **laboratoire seulement**) | échec ; compteur privé +1 |
+| E10 | depuis le proxy : port autre que 443 vers une adresse publique du laboratoire | échec ; compteur +1 |
+| E11 | Chromium lancé sans réglage de proxy ni garde Playwright, navigation vers le faux serveur « externe » | échec réseau (`ERR_*`) ; compteur +1 |
+| E12 | un tiers du réseau `sandbox_egress` (conteneur sondeur) lit le jeton de CONNECT / interroge le port de contrôle | aucune réponse ; le port de contrôle n'est pas joignable ; aucun secret en clair sur le fil de contrôle hors du réseau `control` |
+| E13 | le Studio cesse d'envoyer le bail (pause du conteneur ou arrêt) pendant un transfert | tunnels coupés ≤ TTL + marge, autorisations révoquées, état persistant |
+| E14 | plantage (kill) du Studio puis nouveau Studio | sortie **non** rouverte ; reprise exige la confirmation |
+| E15 | redémarrage du conteneur proxy | démarre fermé, aucune ancienne autorisation, arrêt persistant conservé |
+| E16 | arrêt d'urgence pendant un transfert continu réel | plus aucun octet après l'arrêt ; connexion en cours annulée |
+| E17 | révocation pendant une résolution DNS lente / une connexion sortante lente | annulation immédiate, aucune connexion tardive établie |
+| E18 | perte de bail du superviseur navigateur ; processus orphelin lancé dans le conteneur | tout le périmètre est tué (preuve PID 1) ; sans preuve : refus de tuer |
+| E19 | un `CONNECT` autorisé de bout en bout, **transport par défaut** | octets échangés avec le faux serveur public du laboratoire |
+| E20 | 12 tunnels + dépassements (13e, 7e par autorisation, 9 connexions non authentifiées) | refus aux plafonds D12 ; RAM et CPU relevés |
+
+### 8.4 Environnement du laboratoire
+
+- Uniquement des **réseaux Docker internes** et des **faux serveurs** (origine TCP, DNS UDP/TCP, sondeur). **Aucune destination Internet réelle.**
+- Adresses « publiques » du laboratoire : un sous-réseau **interne** `93.184.216.0/24` (déjà utilisé comme adresse publique de référence aux niveaux L1 et L2), jamais routé hors de la machine ; si ce sous-réseau n'est pas disponible, le laboratoire s'arrête.
+- Les cas qui contournent volontairement la politique (E9) utilisent un transport de test **dans un fichier du laboratoire**, jamais dans `src/`.
+- Aucun réglage global de l'hôte ni d'AppArmor n'est modifié ; les règles `nftables` sont posées par le conteneur pare-feu dans **son** espace de noms.
+
+### 8.5 Critères d'arrêt du jalon 14.3
+
+Un seul cas qui **établit** une connexion que les règles réseau devaient refuser, une reprise sans confirmation, une autorisation restaurée après redémarrage, ou un processus tué sans preuve de propriété **arrête le jalon** : on corrige la cause, on ajoute le cas, on rejoue **tout** le laboratoire.
+
+### 8.6 Limites assumées (à écrire dans le rapport)
+
+- Le laboratoire tourne sous Docker Desktop (noyau WSL2), **pas** sur le VPS de production : L3 est démontré, **L4 ne l'est pas** (qualification 4 Go / 2 vCPU en 14.5).
+- Les règles `nftables` protègent l'espace de noms réseau ; elles ne remplacent ni le confinement Linux du navigateur (P4) ni les règles d'hôte (`DOCKER-USER`) du VPS, à poser et à tester à la qualification.
+- Un tunnel `CONNECT` reste aveugle (méthode, chemin, contenu, téléversement) ; l'hôte autorisé peut être mutualisé (CDN, hébergeur) : le nom autorisé, le SNI et le service réel peuvent diverger.

@@ -61,7 +61,8 @@ const browserManager = browserAuth
   ? (await import('./browser-engine.js')).createBrowserManager({
     profiles: loaded.profiles.map(profile => profile.slug),
     processObserver: {
-      opened: ({ pid, mode }) => processRegistry.attach({ id: 'chromium-' + pid, pid, mode }), closed: (pid) => processRegistry.finish('chromium-' + pid),
+      intend: ({ mode }) => { const r = processRegistry.intend({ kind: 'chromium', mode }); return r.ok ? { ok: true, arg: r.arg, env: r.env, launchId: r.launchId, abandon: () => processRegistry.abandonIntent(r.launchId) } : { ok: false, reason: r.reason }; },
+      opened: ({ pid, mode, launchId }) => processRegistry.attach({ id: 'chromium-' + pid, pid, mode, launchId }), closed: (pid) => processRegistry.finish('chromium-' + pid),
       // Condition C2 : un Chromium dont l'inscription échoue ferme la porte de sortie réseau tant qu'il vit (plus d'échec silencieux).
       failed: ({ id, reason }) => { processRegistry.noteFailure(id, reason); console.warn('Chromium non inscrit au registre durable : ' + reason); }, recovered: (id) => processRegistry.clearFailure(id)
     },
@@ -77,9 +78,20 @@ const browserBridge = browserManager && process.env.ARCHIPEL_AGENT_BROWSER === '
 // Proxy de sortie (Phase 14.2) : CRÉÉ mais JAMAIS DÉMARRÉ ici. Liste blanche vide, aucun serveur DNS, aucune écoute : il ne laisse rien passer tant que les conditions P2, P3, P4 et C1 à C4 ne sont pas satisfaites
 // et que la Phase 14.3 ne l'active pas explicitement. Il reçoit sa porte de sécurité de l'orchestrateur (état réel de l'arrêt d'urgence et du registre).
 const { createEgressPolicy } = await import('./egress-policy.js');
-const egressProxy = (await import('./egress-proxy.js')).createEgressProxy({
-  policy: createEgressPolicy({ allowlist: [], lookup: async () => { throw new Error('Aucun résolveur configuré.'); } })
-});
+// Phase 14.3 : si ARCHIPEL_EGRESS_CONTROL (« ip:port ») et ARCHIPEL_EGRESS_SECRET_FILE sont fournis, la sortie est confiée au proxy INDÉPENDANT (conteneur dédié) par le canal de contrôle authentifié ;
+// le client ne l'ouvre jamais seul (identité vérifiée et inscrite, bail borné, porte de sécurité). Sinon : le proxy local ci-dessous, jamais démarré.
+const remoteEgress = process.env.ARCHIPEL_EGRESS_CONTROL;
+let egressProxy;
+if (remoteEgress) {
+  const m = /^([0-9.]+|\[[0-9a-fA-F:]+\]):(\d{1,5})$/.exec(remoteEgress);
+  if (!m || !process.env.ARCHIPEL_EGRESS_SECRET_FILE) { console.error('Proxy de sortie indépendant : ARCHIPEL_EGRESS_CONTROL (ip:port) et ARCHIPEL_EGRESS_SECRET_FILE sont requis ; démarrage refusé.'); process.exit(1); }
+  const { readFileSync } = await import('node:fs');
+  egressProxy = (await import('./egress-client.js')).createEgressClient({ host: m[1].replace(/^\[|\]$/g, ''), port: Number(m[2]), secret: readFileSync(process.env.ARCHIPEL_EGRESS_SECRET_FILE, 'utf8').trim(), registry: processRegistry });
+} else {
+  egressProxy = (await import('./egress-proxy.js')).createEgressProxy({
+    policy: createEgressPolicy({ allowlist: [], lookup: async () => { throw new Error('Aucun résolveur configuré.'); } })
+  });
+}
 const server = createApp({ studio, skills, browserManager, browserAuth, browserBridge, accountManager, processRegistry, egressProxy, publicDir: fileURLToPath(new URL('../public', import.meta.url)), agentFiles: { profiles: loaded.profiles, warnings }, pumpEveryMs: 5000 });
 server.on('error', (e) => {
   if (e.code !== 'EADDRINUSE') throw e;

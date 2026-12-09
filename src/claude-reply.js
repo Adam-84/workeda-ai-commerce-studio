@@ -230,16 +230,18 @@ export function runnerEnv(env = process.env) {
 // signal : arrêt d'urgence. À l'abandon, le processus « claude » et ses descendants (serveur MCP…) sont arrêtés (progressivement, puis de force, voir process-control.js),
 // plus aucune sortie n'est transmise, et la promesse est rejetée avec { halted: true, stopReport }.
 export const haltedError = (stopReport) => Object.assign(new Error('Exécution interrompue par l’arrêt d’urgence.'), { halted: true, noRetry: true, stopReport });
-export function runClaude({ model, system, prompt, onText, onEvent, tools = [], mcp = null, spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, isolation, signal = null, stop = {}, terminate = terminateTree, onProcess = null }) {
+export function runClaude({ model, system, prompt, onText, onEvent, tools = [], mcp = null, spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, isolation, signal = null, stop = {}, terminate = terminateTree, onProcess = null, beforeSpawn = null }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(haltedError({ pid: null, pids: [], graceful: true, forced: [], residual: [], errors: [], stopped: true, notStarted: true }));
     // Dossier de travail vide, créé pour cette exécution : aucun fichier de contexte (CLAUDE.md…) ne peut s'y trouver.
-    let child, cwd = null;
+    let child, cwd = null, intent = null;
     try {
+      // Phase 14.3 (C1) : l'INTENTION de lancement est écrite durablement AVANT la création du processus. Si elle ne peut pas l'être, le processus n'est pas lancé.
+      if (beforeSpawn) { intent = beforeSpawn(); if (!intent || intent.ok === false) throw new Error(`lancement refusé : ${intent?.reason ?? 'intention non enregistrée'}`); }
       cwd = mkdtempSync(join(tmpdir(), 'archipel-run-'));
-      child = spawn('claude', claudeArgs(model, system, { tools, mcp, isolation: isolation ?? (spawn === nodeSpawn ? isolationFlags() : undefined) }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: runnerEnv() });
-    } catch (e) { if (cwd) try { rmSync(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* sans conséquence */ } return reject(new Error(explain(e.message))); }
-    try { onProcess?.(child.pid, { cwd }); } catch { /* observation défaillante : sans effet */ }
+      child = spawn('claude', claudeArgs(model, system, { tools, mcp, isolation: isolation ?? (spawn === nodeSpawn ? isolationFlags() : undefined) }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...runnerEnv(), ...(intent?.env ?? {}) } });
+    } catch (e) { try { intent?.abandon?.(); } catch { /* sans effet */ } if (cwd) try { rmSync(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* sans conséquence */ } return reject(new Error(explain(e.message))); }
+    try { onProcess?.(child.pid, { cwd, launchId: intent?.launchId ?? null }); } catch { /* observation défaillante : sans effet */ }
     let buffer = '', streamed = '', result = null, stderr = '', settled = false, halting = false;
     const onAbort = () => {
       if (halting || settled) return;

@@ -29,3 +29,10 @@
 **/*.pem
 **/credentials*
 **/automation-executor.local.json
+# Phase 14.3 : conteneurs du proxy indépendant, du pare-feu et du laboratoire réseau (aucun secret, aucune donnée).
+!deploy/
+!deploy/egress/
+!deploy/egress/render-rules.mjs
+!deploy/egress/apply-rules.sh
+!tools/lab/
+!tools/lab/*.mjs

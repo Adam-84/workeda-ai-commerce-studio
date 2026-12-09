@@ -1,0 +1,8 @@
+{
+  "role": "proxy",
+  "browserIp": "172.29.3.3",
+  "studioIp": "172.29.1.10",
+  "proxyPort": 3128,
+  "controlPort": 8443,
+  "dnsConfig": "/etc/archipel/egress.json"
+}
